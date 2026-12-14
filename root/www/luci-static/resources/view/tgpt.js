@@ -29,7 +29,21 @@ return view.extend({
             shell:'uptime · free · df -h · uname -a',
             system:'Bersihkan cache sistem · hostname router · restart, enable atau disable untuk cron / sysntpd'
         };
+        const approval = `<label class="approval" hidden>
+            <input type="checkbox" role="switch" id="autoApprove">Selalu setujui di sesi ini</label>`;
+        const approvals = new Set();
+        function setupApproval(area, mode) {
+            const toggle=q('#autoApprove');
+            const key=area+':'+mode;
+            toggle.parentElement.hidden=mode==='ai' || (area==='chat' && mode==='shell');
+            toggle.checked=approvals.has(key);
+            toggle.onchange=()=>{
+                if(toggle.checked && window.confirm('Izinkan tindakan lokal yang didukung tanpa popup berikutnya? Perubahan sistem atau jadwal dapat berjalan langsung. Izin ini berakhir saat halaman dimuat ulang.')) approvals.add(key);
+                else { approvals.delete(key); toggle.checked=false; }
+            };
+        }
         async function approve(mode, text, schedule='') {
+            if(q('#autoApprove').checked) return true;
             const {name}=await call('plan',{mode,text});
             const risk=name==='bersihkan cache sistem' ? 'Melepas cache RAM dapat memperlambat router sementara. Tidak menghapus file.' : 'Jalankan tindakan lokal pada router ini?';
             return window.confirm([name,risk,schedule].filter(Boolean).join('\n\n'));
@@ -145,6 +159,11 @@ summary { cursor:pointer; font-weight:600; }
 #stop { color:#982f1c; background:#fff0ea; margin-bottom:8px; }
 p strong { display:inline; font:inherit; font-weight:bold; letter-spacing:normal; }
 pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding:3px; }
+.approval { display:flex; align-items:center; gap:9px; margin:12px 0; font-size:13px; cursor:pointer; }
+#autoApprove { appearance:none; width:38px; height:22px; border-radius:20px; background:#667f81; padding:3px; margin:0; cursor:pointer; }
+#autoApprove::before { content:""; display:block; width:16px; height:16px; background:white; border-radius:50%; }
+#autoApprove:checked { background:#10695d; }
+#autoApprove:checked::before { transform:translateX(16px); }
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -160,7 +179,8 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
                 };
             }
             if (!i) {
-                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
+                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>${approval}`;
+                setupApproval('chat',chatMode);
                 q('#mode').value=chatMode;
                 q('#mode').onchange=e=>{
                     if(busy){e.target.value=chatMode;return;}
@@ -206,19 +226,21 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
                     history.push({role:'user',content:text},{role:'assistant',content:job.text||target.textContent});
                 });
             } else if(i===1) {
-                box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
+                box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>${approval}
                     <label>Interval (menit)<input type="number" min="5" max="1440"></label>
-                    <footer><label><input type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<p></p>`;
+                    <footer><label><input id="scheduled" type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<p></p>`;
                 const mode=q('#mode');
                 mode.value=c.mode||'ai';
+                setupApproval('schedule',mode.value);
                 q('#hint').textContent=hints[mode.value];
                 mode.onchange=()=>{
+                    setupApproval('schedule',mode.value);
                     q('textarea').value='';
                     q('#hint').textContent=hints[mode.value];
                 };
                 q('textarea').value=c.prompt;
                 q('[type=number]').value=c.interval;
-                q('[type=checkbox]').checked=c.enabled;
+                q('#scheduled').checked=c.enabled;
                 function display(job){
                     q('hr + small').textContent=job.at?new Date(job.at*1000).toLocaleString():'Hasil terakhir';
                     showJob(job,q('p'),true);
@@ -237,7 +259,7 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
                 }
                 setTimeout(poll,c.last.active?650:4000);
                 async function save(now){
-                    const data={mode:mode.value,prompt:q('textarea').value.trim(),interval:Number(q('[type=number]').value),enabled:q('[type=checkbox]').checked};
+                    const data={mode:mode.value,prompt:q('textarea').value.trim(),interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
                     if(data.mode!=='ai' && (now || data.enabled)){
                         const timing=(now?'Jalankan sekarang. ':'')+(data.enabled?`Jadwal aktif setiap ${data.interval} menit tanpa konfirmasi berikutnya. Eksekusi pertama bisa langsung berjalan.`:'');
                         if(!await approve(data.mode,data.prompt,timing)){

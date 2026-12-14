@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.4.0-1'
+APP_VERSION = '2.4.1-1'
 
 
 def fetch_file(name, limit):
@@ -232,7 +232,9 @@ def resolve(mode, text):
             return name, ('/etc/init.d/' + service, op)
         if re.fullmatch(r'hostname [a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name):
             return name, ('/bin/busybox', 'hostname', name.split()[1])
-    raise ValueError('Perintah tidak dikenali')
+    if mode == 'shell':
+        raise ValueError('Perintah Shell tidak dikenal. Coba cek RAM, uptime, df -h atau uname -a.')
+    raise ValueError('Perintah Sistem tidak dikenal. Coba bersihkan cache sistem atau restart cron.')
 
 
 def perform(mode, text):
@@ -260,7 +262,7 @@ def enqueue(channel, data):
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read(path, {})
         if old.get('active') and time.time()-old['at'] < 100:
-            raise ValueError('Busy')
+            raise ValueError('Tugas sebelumnya masih berjalan. Tunggu hingga selesai.')
         job = dict(id=secrets.token_hex(16), mode=mode, at=time.time(), active=True,
                    text='', steps=['Antrean'], elapsed=0)
         save(path, dict(job, request=dict(text=text, history=data.get('history', [])[-8:])))
@@ -386,10 +388,11 @@ def run(action, data, privileged=False):
         return dict(name=resolve(mode, data['text'])[0])
     if action == 'save':
         c = {k:data[k] for k in ('prompt','interval','enabled')}
-        if not (type(c['interval']) is int and 5 <= c['interval'] <= 1440 and
-                type(c['enabled']) is bool and isinstance(c['prompt'], str) and
+        if type(c['interval']) is not int or not 5 <= c['interval'] <= 1440:
+            raise ValueError('Interval harus 5–1440 menit (bilangan bulat).')
+        if not (type(c['enabled']) is bool and isinstance(c['prompt'], str) and
                 len(c['prompt']) <= 4000 and (not c['enabled'] or c['prompt'].strip())):
-            raise ValueError('Periksa prompt dan interval.')
+            raise ValueError('Periksa prompt dan status jadwal.')
         c['mode'] = mode
         if mode != 'ai':
             c['prompt'] = resolve(mode, c['prompt'])[0]

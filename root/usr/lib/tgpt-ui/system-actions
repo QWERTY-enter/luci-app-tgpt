@@ -11,5 +11,11 @@ try:
     if action not in ('plan', 'start', 'chat', 'save', 'now') or data['mode'] not in ('shell', 'system'):
         raise PermissionError()
     print(json.dumps(run(action, data, privileged=True)))
+except PermissionError:
+    print(json.dumps(dict(error='Akses ditolak. Periksa izin luci-app-tgpt-system.')))
+except ValueError as err:
+    print(json.dumps(dict(error=str(err) or 'Masukkan perintah lokal.')))
+except OSError:
+    print(json.dumps(dict(error='Operasi sistem gagal. Periksa layanan dan ruang penyimpanan.')))
 except Exception:
-    print(json.dumps(dict(error='Periksa perintah lokal, izin sistem, dan interval jadwal.')))
+    print(json.dumps(dict(error='Permintaan lokal gagal diproses.')))
