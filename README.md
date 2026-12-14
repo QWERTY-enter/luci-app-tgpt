@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.9.0-1
+# luci-app-tgpt 2.9.1-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.9.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.9.1-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -40,11 +40,11 @@ Chat dan Otomasi merender Markdown melalui `markdown-it` 15.0.3 (bundel UMD loka
 
 ## Pilihan dan konfirmasi
 
-Chat menampilkan hingga empat tombol berdasarkan daftar Markdown singkat dan contoh perintah yang dikenali pada jawaban AI. Pilihan diskusi mengisi input, sedangkan **Tinjau** membuka pratinjau. Ketik `-s cek RAM` atau `tgpt -s "cek sistem"` untuk meminta konfirmasi Yes/No sebelum menjalankan perintah. `-s` adalah sintaks LuCI, bukan terminal interaktif. Bila instruksi tidak dikenali secara lokal, AI publik dapat memilih satu diagnostik tervalidasi. Untuk jadwal, persetujuan mencakup pengulangan sesuai interval yang ditampilkan. Instalasi paket tetap meminta konfirmasi terpisah di Chat.
+Chat menampilkan tombol saran sesuai respons AI. Diagnostik baca-saja termasuk `-s cek RAM` berjalan langsung. Kartu Yes/No hanya muncul untuk tindakan sistem, aktivasi atau eksekusi jadwal sistem, dan pemasangan paket. Permintaan persetujuan memakai token sekali pakai yang mengikat tindakan dan parameter selama 90 detik. Permintaan persetujuan baru menggantikan yang sebelumnya. Ini mencegah perubahan parameter dan pengulangan, bukan pengganti ACL LuCI. `-s` adalah sintaks LuCI, bukan terminal interaktif.
 
 ## Direktori lokal di Chat
 
-`List directory tmp`, `lihat isi folder /tmp` dan `ls -la /tmp` dijalankan dengan BusyBox di router. Chat mengingat direktori terakhir untuk `tampilkan file tersembunyi`, `ls -l` atau `sekarang /mnt`. Chat baru mereset konteks. Tanpa direktori, `ls` memakai `/tmp` jika belum ada konteks. Jalur yang didukung tercantum di `LIST_DIRS` pada core.py. `-s ls -la /tmp` tetap menampilkan konfirmasi. Tidak ada shell bebas atau pengiriman hasil lokal sebagai riwayat AI.
+`List directory tmp`, `lihat isi folder /tmp` dan `ls -la /tmp` dijalankan dengan BusyBox di router. Chat mengingat direktori terakhir untuk `tampilkan file tersembunyi`, `ls -l` atau `sekarang /mnt`. Chat baru mereset konteks. Tanpa direktori, `ls` memakai `/tmp` jika belum ada konteks. Jalur yang didukung tercantum di `LIST_DIRS` pada core.py. `-s ls -la /tmp` berjalan langsung. Tidak ada shell bebas atau pengiriman hasil lokal sebagai riwayat AI.
 
 ## Diagnostik adaptif
 

@@ -2,15 +2,13 @@
 """Local operations only: protected by the separate system ACL."""
 import json
 import sys
-from core import STATE, run
+from core import STATE, local_request
 
 try:
     STATE.mkdir(mode=0o700, exist_ok=True)
     action, payload = sys.argv[1:]
     data = json.loads(payload)
-    if action not in ('install-package', 'plan', 'start', 'chat', 'save', 'now') or data['mode'] not in ('shell', 'system', 'agent'):
-        raise PermissionError()
-    print(json.dumps(run(action, data, privileged=True)))
+    print(json.dumps(local_request(action, data)))
 except PermissionError:
     print(json.dumps(dict(error='Akses ditolak. Periksa izin luci-app-tgpt-system.')))
 except ValueError as err:
