@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.9.1-1
+# luci-app-tgpt 2.10.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.9.1-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.10.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -49,3 +49,11 @@ Chat menampilkan tombol saran sesuai respons AI. Diagnostik baca-saja termasuk `
 ## Diagnostik adaptif
 
 Chat dan Otomasi mendeteksi metrik `/proc` dan sensor termal yang tersedia saat tugas dimulai. Agen dapat menggabungkan hingga enam pemeriksaan, menyaring teks, mengurutkan nilai numerik dan membatasi jumlah baris. Contoh: “Berapa suhu CPU?”, “Urutkan 5 nilai terbesar di meminfo”, “Kenapa router lambat?”. Jika AI tidak tersedia, pertanyaan umum tentang CPU, memori, suhu dan disk memakai pencocokan lokal. Nama sumber tersedia dikirim ke provider, bukan isi file. Parameter diproses secara lokal tanpa `sh -c`; izin sistem dan pembatasan jalur tetap berlaku.
+
+## Konteks OpenWrt
+
+Setiap panggilan AI memakai `--preprompt` TGPT, termasuk pesan lanjutan, Agen, dan Otomasi. Instruksi mengutamakan BusyBox ash, `ls -la`, `opkg`, UCI, dan `/etc/init.d/`. Versi firmware jika dikenali dan arsitektur CPU disertakan; isi mentah `/etc/openwrt_release` tidak dikirim. Ini awalan prompt, bukan jaminan kepatuhan provider. `ls directory /etc/config` diproses lokal. Untuk edit file, AI memberi panduan pencadangan, perubahan, verifikasi dan pemulihan, bukan akses tulis bebas.
+
+## Eksekusi TTY
+
+Ketik `tty` di Chat untuk memeriksa PTY. `/dev/pts/N` menunjukkan terminal virtual sementara, sedangkan `Pipe` berarti PTY tidak tersedia. Setiap perintah shell lokal yang didukung di Chat dan Otomasi memakai PTY terpisah untuk stdin, stdout dan stderr. Jika alokasi gagal, controller memakai pipe sebelum menjalankan perintah; perintah gagal tidak diulang. Tidak membuka `/dev/console`, port, atau sesi shell interaktif. TGPT, opkg dan operasi file langsung tetap memakai jalur khusus masing-masing. Tes PTY di `tests/controller.py` memerlukan Linux dengan devpts.
