@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.8.1-1
+# luci-app-tgpt 2.9.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.8.1-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.9.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -45,3 +45,7 @@ Chat menampilkan hingga empat tombol berdasarkan daftar Markdown singkat dan con
 ## Direktori lokal di Chat
 
 `List directory tmp`, `lihat isi folder /tmp` dan `ls -la /tmp` dijalankan dengan BusyBox di router. Chat mengingat direktori terakhir untuk `tampilkan file tersembunyi`, `ls -l` atau `sekarang /mnt`. Chat baru mereset konteks. Tanpa direktori, `ls` memakai `/tmp` jika belum ada konteks. Jalur yang didukung tercantum di `LIST_DIRS` pada core.py. `-s ls -la /tmp` tetap menampilkan konfirmasi. Tidak ada shell bebas atau pengiriman hasil lokal sebagai riwayat AI.
+
+## Diagnostik adaptif
+
+Chat dan Otomasi mendeteksi metrik `/proc` dan sensor termal yang tersedia saat tugas dimulai. Agen dapat menggabungkan hingga enam pemeriksaan, menyaring teks, mengurutkan nilai numerik dan membatasi jumlah baris. Contoh: “Berapa suhu CPU?”, “Urutkan 5 nilai terbesar di meminfo”, “Kenapa router lambat?”. Jika AI tidak tersedia, pertanyaan umum tentang CPU, memori, suhu dan disk memakai pencocokan lokal. Nama sumber tersedia dikirim ke provider, bukan isi file. Parameter diproses secara lokal tanpa `sh -c`; izin sistem dan pembatasan jalur tetap berlaku.
