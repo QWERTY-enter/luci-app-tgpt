@@ -15,7 +15,7 @@ return view.extend({
     load: () => call('status'),
     render(c) {
         const app = E('div', {id:'tg'});
-        let history = [], busy = false, session = {};
+        let history = [], busy = false;
         const q = s => app.querySelector(s);
         function page(i) {
             app.innerHTML = `<style>
@@ -26,7 +26,7 @@ return view.extend({
 #tg section{background:white;border:1px solid #dfe9e7;border-radius:20px;padding:clamp(15px,3vw,32px);box-shadow:0 12px 30px #16463e08}
 #tg small{color:#57716e}#tg h2{color:inherit;font:600 24px system-ui;margin:8px 0 20px;border:0;padding:0}#tg article{min-height:320px;max-height:52vh;overflow:auto;padding:16px 0}#tg center{padding-top:65px}#tg center b{font-size:30px;margin:0 0 10px}
 #tg input:not([type=checkbox]),#tg textarea{display:block;width:100%;height:auto;font:inherit;color:inherit;background:#f8faf9;border:1px solid #d8e4e1;padding:13px;border-radius:12px;margin:6px 0 18px;resize:vertical}#tg footer textarea{flex:1;min-width:140px;margin:0}#tg p{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f5;padding:14px;border-radius:15px;max-width:85%}#tg .user{margin-left:auto;background:#daf1ea}#tg output{display:block;color:#976236;margin-top:10px}
-</style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Teks','Gambar','Variasi','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
+</style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Teks','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
             function bind(selector, fn) {
@@ -42,89 +42,61 @@ return view.extend({
             }
             if (!i) {
                 box.innerHTML = `<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article><footer><textarea rows="2" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
-                q('small').textContent = c.model;
+                q('small').textContent = 'Otomatis · Layanan publik';
                 const log = q('article');
-                log.style.maxWidth=(session.width || c.width)+'ch';
+                log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
                 if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>log.append(E('p',{class:m.role},[document.createTextNode(m.content)])));
                 requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);
-                q('#clear').onclick=()=>{if(!busy){history=[];session={};page(0)}};
+                q('#clear').onclick=()=>{if(!busy){history=[];page(0)}};
                 q('textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();q('.go').click()}};
                 bind('.go',async()=>{
                     const text=q('textarea').value.trim();
-                    if(!text)return;
-                    if(text.startsWith('/')) {
-                        const [cmd,arg] = text.split(/\s+/);
-                        const name = {'/temperature':'temperature','/width':'width','/max-tokens':'tokens'}[cmd];
-                        if(['/exit','/quit'].includes(cmd)){history=[];session={};page(0);return;}
-                        if(name && arg) {
-                            const v=Number(arg);
-                            if(!(name==='temperature' ? v>=0 && v<=2 : Number.isInteger(v) && (name==='width' ? v>=20 && v<=240 : v>=1 && v<=4096))) throw Error('Nilai tidak valid');
-                            session[name]=v;
-                        }
-                        page(0);
-                        q('output').textContent=name ? `${cmd}: ${session[name] ?? c[name]}` : '/temperature · /max-tokens · /width · /help · /exit · /quit';
-                        return;
-                    }
-                    if(!c.configured)throw Error('Tambahkan API key di Pengaturan.');
-                    const reply=await call('chat',{...session,text,history:history.slice(-8)});
+                    if(!text) return;
+                    const reply=await call('chat',{text,history:history.slice(-8)});
                     history.push({role:'user',content:text},{role:'assistant',content:reply.text});
                     page(0);
                 });
-                return;
-            }
-            const sampling = [['tokens','Maksimum token · 1–4096','number'],['temperature','Temperatur · 0–2','number']];
-            const count = ['number','Jumlah hasil · 1–10','number'];
-            const size = ['image_size','Ukuran gambar','select'];
-            const fields = [null,
-                [['text','Prompt','textarea'],count,...sampling],
-                [['text','Prompt','textarea'],count,size],
-                [['png','PNG persegi · maks. 60 KiB','file'],count,size],
-                [['prompt','Prompt','textarea'],['interval','Interval (menit · 5–1440)','number'],['enabled','Aktif','checkbox']],
-                [['key',c.configured?'API key · tersimpan':'API key','password'],['model','Model','text'],...sampling,['width','Lebar chat · 20–240','number'],count,size]
-            ][i];
-            box.innerHTML=`<h2>${['','Teks · tx','Buat gambar · gi','Variasi gambar · gv','Jadwal prompt','Konfigurasi TGPT'][i]}</h2>`;
-            if(i===2 || i===3) box.insertAdjacentHTML('beforeend','<small>API gambar lama · bergantung pada dukungan OpenAI</small><hr>');
-            fields.forEach(([k,title,type])=>{
-                const el=E(['textarea','select'].includes(type)?type:'input',{id:'tg-'+k,type,autocomplete:'off'});
-                if(type==='select') ['small','medium','large'].forEach((v,j)=>el.add(new Option(`${v} · ${256<<j}px`,v)));
-                if(type==='file') el.accept='image/png';
-                else el[type==='checkbox'?'checked':'value']=c[k] ?? '';
-                if(k==='temperature') el.step='0.1';
-                box.append(E('label',{},[title+' ',el]),E('br'));
-            });
-            box.insertAdjacentHTML('beforeend','<button class="go">Simpan</button>');
-            async function save(){
-                const data={};
-                fields.forEach(([k,,type])=>{
-                    const el=q('#tg-'+k);
-                    data[k]=type==='checkbox'?el.checked:type==='number'?Number(el.value):el.value;
+            } else if(i===1) {
+                box.innerHTML='<h2>Teks</h2><textarea rows="5" maxlength="4000" placeholder="Prompt tanpa riwayat"></textarea><button class="go">Jalankan</button><p hidden></p>';
+                bind('.go',async()=>{
+                    const reply=await call('tx',{text:q('textarea').value});
+                    q('p').hidden=false;
+                    q('p').textContent=reply.text;
                 });
-                if(i<4){
-                    if(i===3){
-                        const file=q('#tg-png').files[0];
-                        if(!file || file.size>61440) throw Error('Pilih PNG maksimal 60 KiB');
-                        data.png=btoa(String.fromCharCode(...new Uint8Array(await file.arrayBuffer())));
-                    } else if(!data.text.trim()) throw Error('Isi prompt terlebih dahulu');
-                    const response=await call(['','tx','gi','gv'][i],data);
-                    const out=q('article');
-                    out.replaceChildren();
-                    if(response.text) out.append(E('p',{},[document.createTextNode(response.text)]));
-                    else response.urls.forEach((url,j)=>out.append(E('a',{href:url,target:'_blank',rel:'noopener noreferrer'},['Buka gambar '+(j+1)]),E('br')));
-                    return;
-                }
-                c=await call('save',data);
-                page(i);
-            }
-            if(i<4){q('.go').textContent='Jalankan';box.append(E('article',{style:'min-height:0'}));}
-            bind('.go',save);
-            if(i===4){
-                box.insertAdjacentHTML('beforeend','<button id="now">Simpan & jalankan</button><hr><small></small><p></p>');
+            } else if(i===2) {
+                box.innerHTML=`<h2>Jadwal prompt</h2><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
+                    <label>Interval (menit)<input type="number" min="5" max="1440"></label>
+                    <footer><label><input type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small><p></p>`;
+                q('textarea').value=c.prompt;
+                q('[type=number]').value=c.interval;
+                q('[type=checkbox]').checked=c.enabled;
                 q('small').textContent=c.last.at?new Date(c.last.at*1000).toLocaleString():'Hasil terakhir';
                 q('p').textContent=c.last.text||'Belum ada hasil';
-                bind('#now',async()=>{await save();c=await call('now');page(i)});
+                async function save(now){
+                    c=await call('save',{prompt:q('textarea').value,interval:Number(q('[type=number]').value),enabled:q('[type=checkbox]').checked});
+                    if(now) c=await call('now');
+                    page(i);
+                }
+                bind('.go',()=>save(false));
+                bind('#now',()=>save(true));
+            } else {
+                box.innerHTML=`<small>aandrew-me / tgpt · GitHub Releases</small><h2>Core TGPT</h2><p></p>
+                    <button class="go">Perbarui core</button><button id="refresh">Segarkan status</button>`;
+                q('p').textContent=`${c.version} · ${c.arch}`;
+                q('output').textContent=c.update.message || '';
+                q('.go').disabled=!!c.update.pending;
+                bind('#refresh',async()=>{c=await call('status');page(i)});
+                bind('.go',async()=>{c=await call('update');page(i)});
+                if(c.update.pending) setTimeout(async()=>{
+                    if(!box.isConnected) return;
+                    try {
+                        const status=await call('status');
+                        if(box.isConnected){c=status;page(i);}
+                    } catch(err){if(box.isConnected) q('output').textContent=err.message;}
+                },4000);
             }
         }
         page(0);

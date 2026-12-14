@@ -1,16 +1,15 @@
-# luci-app-tgpt
-Chat web ui for tgpt openwrt
+# luci-app-tgpt 2.0.0-1
 
-## 1.1.0-1 (experimental)
-
-Build: `sh build.sh`. Instal pada OpenWrt berbasis opkg dengan feed aktif:
+LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_1.1.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.0.0-1_all.ipk
 ```
 
-Services → TGPT → Pengaturan menggunakan `/root/.tgpt/config` bersama CLI `tgpt` milik root. Konfigurasi JSON lama dibaca jika INI belum ada. Jangan membagikan file konfigurasi atau backup. Gunakan hanya pada router dengan akses shell tepercaya: argumen proses controller dapat memuat API key saat disimpan.
+Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
 
-Chat menyertakan delapan pesan terakhir. Teks (`tx`) tanpa riwayat mendukung beberapa jawaban. Gambar (`gi`) dan Variasi (`gv`) menggunakan API lama TGPT 0.1.0 dan mengembalikan tautan HTTPS, bukan menyimpan gambar di router. Batas unggahan UI 60 KiB. Dukungan model lama tidak dijamin. Otomasi merupakan tambahan LuCI; permintaan terjadwal dapat dikenakan biaya.
+**Services → TGPT → Pengaturan → Perbarui core** mengantrekan pembaruan pada worker procd. Siapkan ruang flash untuk dua binary selama update (sekitar 36 MB total pada amd64 v2.17.0), di luar dependensi. File lama baru diganti setelah verifikasi. Digest GitHub bukan tanda tangan independen.
 
-Tes lokal: `python tests/controller.py` pada venv dengan `tgpt==0.1.0`. HTTP disimulasikan. Screenshot menggunakan Chromium dengan data lokal, bukan OpenWrt.
+Chat, teks dan otomasi memilih acak fx, isou atau opencode tanpa kunci pengguna. Prompt dan hingga delapan pesan konteks dikirim ke layanan publik yang bisa berbeda setiap permintaan. Jangan kirim rahasia. Limit dan ketersediaan mengikuti layanan. Gambar/variasi PyPI tidak disertakan. Konfigurasi lama dan API key tidak digunakan; periksa file lama `/root/.tgpt/config` dan `/etc/tgpt-ui.json` saat migrasi. Atur kembali jadwal di Otomasi.
+
+Tes `python3 -B tests/controller.py` memakai simulasi GitHub dan executable lokal. Screenshot Chromium dengan data contoh. Belum diuji pada OpenWrt atau layanan langsung.

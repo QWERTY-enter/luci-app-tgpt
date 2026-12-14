@@ -1,29 +1,32 @@
-import base64
-import os
-import runpy
+import hashlib
+import io
+import json
+import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import Mock
-from tgpt.config_handler import ConfigHandler
+from unittest.mock import patch
 
-with tempfile.TemporaryDirectory() as home:
-    os.environ['HOME'] = home
-    run = runpy.run_path('root/usr/lib/tgpt-ui/controller')['run']
-    env = run.__globals__
-    env['config'] = Path(home) / '.tgpt/config'
-    env['read'] = lambda path, default: default.copy()
-    assert run('save', dict(key='dummy'))['key'] == ''
-    native = ConfigHandler()
-    assert native.get_api_key() == 'dummy' and native.get_max_tokens() == 150
-    post = env['requests'].post = Mock()
-    post.return_value.json.return_value = {
-        'choices': [{'message': {'content': 'ok'}}]*2,
-        'data': [{'url': 'https://example.org/test.png'}]}
-    assert run('tx', dict(text='test', number=2, temperature=0.2))['text'] == 'ok\n\nok'
-    assert post.call_args.kwargs['json']['temperature'] == 0.2
-    run('chat', dict(text='next', history=[dict(role='user',content='test')]))
-    assert post.call_args.kwargs['json']['messages'][1]['content'] == 'next'
-    assert run('gi', dict(text='test', image_size='small'))['urls']
-    assert post.call_args.kwargs['json']['size'] == '256x256'
-    assert run('gv', dict(png=base64.b64encode(b'\x89PNG\r\n\x1a\n').decode()))['urls']
-    assert 'image' in post.call_args.kwargs['files']
+sys.path.insert(0, 'root/usr/lib/tgpt-ui')
+import core
+
+with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_value='x86_64'):
+    core.STATE = Path(folder)
+    core.CORE = core.STATE/'binary'
+    core.CLI = core.STATE/'tgpt'
+    core.CONFIG = core.STATE/'settings'
+    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$6"; fi\n'
+    asset = dict(name='tgpt-linux-amd64', size=len(stub), digest='sha256:'+hashlib.sha256(stub).hexdigest())
+    meta = json.dumps(dict(tag_name='v2.17.0', assets=[asset])).encode()
+    with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(stub)]):
+        assert core.install() == 'v2.17.0'
+    assert core.version(core.CLI) == '2.17.0'
+    assert core.run('chat', {'text':'--config=x'})['text'] == 'user: --config=x'
+    assert core.run('update', {})['update']['pending']
+    with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(b'x'*len(stub))]):
+        try:
+            core.install()
+        except ValueError as e:
+            assert 'SHA256' in str(e)
+        else:
+            raise AssertionError('corrupt update accepted')
+    assert core.CORE.read_bytes() == stub
