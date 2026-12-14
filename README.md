@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.4.0-1
+# luci-app-tgpt 2.4.1-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.4.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.4.1-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -27,3 +27,5 @@ Tindakan Sistem di Chat perlu konfirmasi. Jadwal lokal yang diaktifkan dapat seg
 ## Streaming Chat dan Otomasi
 
 Worker procd membaca stdout `tgpt --quiet` atau diagnostik lokal secara bertahap. LuCI membaca snapshot RAM tiap 650 ms selama tugas aktif, 4 detik saat Otomasi menunggu. Provider yang membuffer tetap menampilkan hasil sekaligus. Panel proses menampilkan tahapan nyata, bukan penalaran internal. Satu tugas per kanal; hasil chat terakhir dibersihkan setelah 5 menit, hasil otomasi terakhir disimpan sampai diganti atau reboot. Hentikan hanya berlaku untuk respons AI aktif, tidak mematikan jadwal atau membatalkan perubahan sistem.
+
+Switch **Selalu setujui di sesi ini** di bawah input Chat Sistem dan Otomasi lokal melewati popup setelah persetujuan awal. Berlaku per halaman dan mode hingga reload, tanpa mengubah ACL atau daftar perintah. Chat Shell sudah langsung menjalankan diagnostik.
