@@ -144,3 +144,46 @@ with patch.object(core.time, 'sleep', return_value=None):
             else:
                 raise AssertionError('expected service error')
             assert attempts.call_count == count
+
+with tempfile.TemporaryDirectory() as folder:
+    core.STATE = Path(folder)
+    core.CONFIG = core.STATE/'settings'
+    def feed(*args, **kwargs):
+        if args[1] == 'list-installed':
+            return 'adblock - 1.0'
+        if args[1] == 'list':
+            return 'adblock - 1.0 - DNS\nluci-app-adblock - 1.0 - UI\n--adblock - 1 - bad'
+        return ''
+    with patch.object(core,'execute',side_effect=feed):
+        job=core.run('start',dict(mode='shell',text='saya mau install dns adblock'),True)
+        core.consume('chat')
+        assert core.progress('progress',job,True)['choices']==['luci-app-adblock']
+    data=dict(id=job['id'],mode='shell',package='luci-app-adblock')
+    for request, privileged in [(data,False),(dict(data,package='other'),True),(dict(data,package='--force'),True)]:
+        try:
+            core.run('install-package',request,privileged)
+        except (PermissionError, ValueError):
+            continue
+        else:
+            raise AssertionError('unapproved package')
+    with patch.object(core,'installed_packages',side_effect=[set(),{'luci-app-adblock'}]), patch.object(core.subprocess,'run') as opkg:
+        opkg.return_value.returncode=0
+        task=core.run('install-package',data,True)
+        core.consume('chat')
+        assert 'berhasil' in core.progress('progress',task,True)['text']
+        assert opkg.call_args.args[0]==['/bin/opkg','install','luci-app-adblock']
+
+assert core.route('Cek RAM')['mode']=='shell'
+assert core.route('Bersihkan cache system')['mode']=='system'
+assert core.route('Kenapa router lambat?')['mode']=='agent'
+assert core.route('Saya mau install DNS adblock')['mode']=='agent'
+assert 'error' in core.route('install dns adblock', True)
+assert core.route('Jelaskan DNS')['mode']=='ai'
+
+assert core.route('-s cek RAM') == dict(mode='shell', command='free')
+assert core.route('tgpt -s "restart cron"', True) == dict(mode='system', command='restart cron')
+assert 'error' in core.route('-s -y free')
+with patch.object(core,'execute',return_value='df -h'):
+    assert core.route('-s bagaimana kapasitas disk?')['command']=='df -h'
+with patch.object(core,'execute',return_value='free; date'):
+    assert 'error' in core.route('-s bagaimana kondisi memori?')

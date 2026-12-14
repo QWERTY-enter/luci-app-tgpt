@@ -15,7 +15,7 @@
     }
   },
   "luci-app-tgpt-system": {
-    "description": "Manage cron, time synchronization and runtime hostname",
+    "description": "Install packages from configured feeds, manage cron, time synchronization and runtime hostname",
     "write": {
       "ubus": {
         "file": [

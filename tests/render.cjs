@@ -26,11 +26,31 @@ assert.equal(test.querySelector('script,img,a[href^=javascript]'),null);
 q('textarea').value='test';
 q('.go').click();
 setTimeout(()=>assert.ok(!q('.assistant table')),25);
-setTimeout(()=>{
+setTimeout(async()=>{
     assert.equal(q('.assistant strong').textContent,'Baik');
     assert.equal(q('.assistant em').textContent,'aman');
     assert.equal(q('.assistant code').textContent.trim(),'echo **raw**');
     assert.equal(q('.assistant td').textContent,'1');
+    assert.equal(q('#packages button').textContent,'satu');
+    let starts=0;
+    fs.exec=async(_, [action])=>{
+        if(action==='start') starts++;
+        const value=action==='route'?{mode:'shell',command:'free'}:action==='plan'?{name:'free'}:job;
+        return {stdout:JSON.stringify(value)};
+    };
+    const flush=()=>new Promise(resolve=>setImmediate(resolve));
+    q('textarea').value='-s cek RAM';
+    q('.go').click();
+    await flush();
+    assert.equal(q('.permission pre').textContent,'free');
+    q('#no').click();
+    await flush();
+    assert.equal(starts,0);
+    q('.go').click();
+    await flush();
+    q('#yes').click();
+    await flush();
+    assert.equal(starts,1);
     q('nav button:nth-child(2)').click();
     assert.equal(q('.assistant strong').textContent,'Baik');
     window.close();
