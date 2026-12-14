@@ -179,3 +179,11 @@ assert core.route('Kenapa router lambat?')['mode']=='agent'
 assert core.route('Saya mau install DNS adblock')['mode']=='agent'
 assert 'error' in core.route('install dns adblock', True)
 assert core.route('Jelaskan DNS')['mode']=='ai'
+
+assert core.route('-s cek RAM') == dict(mode='shell', command='free')
+assert core.route('tgpt -s "restart cron"', True) == dict(mode='system', command='restart cron')
+assert 'error' in core.route('-s -y free')
+with patch.object(core,'execute',return_value='df -h'):
+    assert core.route('-s bagaimana kapasitas disk?')['command']=='df -h'
+with patch.object(core,'execute',return_value='free; date'):
+    assert 'error' in core.route('-s bagaimana kondisi memori?')

@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.7.0-1
+# luci-app-tgpt 2.8.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.7.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.8.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -37,3 +37,7 @@ Pemulihan AI/Agen: sebelum ada jawaban, kegagalan sementara dapat mengirim promp
 ## Tampilan jawaban
 
 Chat dan Otomasi merender Markdown melalui `markdown-it` 15.0.3 (bundel UMD lokal, lisensi MIT di `tgptmarkdown.js`). HTML mentah dan pemuatan gambar dinonaktifkan. Shell dan Agen tetap monospace. UI menampilkan kata bertahap dari snapshot stdout, termasuk bila provider mengirim sekaligus. Scroll naik untuk menjeda auto-scroll Chat; kembali ke bawah untuk melanjutkan. Preferensi reduced motion menonaktifkan animasi. Tes rendering: `node tests/render.cjs` dengan `jsdom@26` di lingkungan pengembangan.
+
+## Pilihan dan konfirmasi
+
+Chat menampilkan hingga empat tombol berdasarkan daftar Markdown singkat dan contoh perintah yang dikenali pada jawaban AI. Pilihan diskusi mengisi input, sedangkan **Tinjau** membuka pratinjau. Ketik `-s cek RAM` atau `tgpt -s "cek sistem"` untuk meminta konfirmasi Yes/No sebelum menjalankan perintah. `-s` adalah sintaks LuCI, bukan terminal interaktif. Bila instruksi tidak dikenali secara lokal, AI publik dapat memilih satu diagnostik tervalidasi. Untuk jadwal, persetujuan mencakup pengulangan sesuai interval yang ditampilkan. Instalasi paket tetap meminta konfirmasi terpisah di Chat.

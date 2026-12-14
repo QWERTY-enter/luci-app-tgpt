@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.7.0-1'
+APP_VERSION = '2.8.0-1'
 
 
 def fetch_file(name, limit):
@@ -342,6 +342,28 @@ def package_intent(text):
 
 
 def route(text, schedule=False):
+    # -s requests a preview, never an interactive root shell.
+    if re.match(r'^(?:tgpt\s+)?-s(?:\s|$)', text):
+        prompt = re.sub(r'^(?:tgpt\s+)?-s\s*', '', text).strip().strip('"').strip("'")
+        if not prompt:
+            return dict(error='Contoh: -s cek RAM')
+        for mode in ('shell', 'system'):
+            try:
+                name, _ = resolve(mode, prompt)
+                return dict(mode=mode, command=name)
+            except ValueError:
+                pass
+        if prompt.startswith('-'):
+            return dict(error='Gunakan -s tanpa opsi tambahan.')
+        instruction = ('Select one exact OpenWrt diagnostic from ' + json.dumps(list(DIAGNOSTICS)) +
+                       '. Output only its name, or NONE if unrelated. Request: ')
+        try:
+            name = execute(*ai_args(instruction + prompt[:500], [], random.choice(PROVIDERS)), timeout=12).strip('`')
+        except (OSError, subprocess.SubprocessError):
+            return dict(error='AI tidak merespons. Coba -s cek sistem.')
+        if name in DIAGNOSTICS:
+            return dict(mode='shell', command=name)
+        return dict(error='Tidak ada perintah yang sesuai. Tidak ada tindakan dijalankan.')
     # Classify locally before sending any prompt to a public service.
     for mode in ('shell', 'system'):
         try:
@@ -370,7 +392,7 @@ def package_terms(text, agent, publish):
         publish('AI mencari nama paket')
         prompt = 'Suggest up to four relevant OpenWrt opkg package names as a JSON array only: '+text[:500]
         try:
-            suggestions = json.loads(execute(*ai_args(prompt, []), timeout=12))
+            suggestions = json.loads(execute(*ai_args(prompt, [], random.choice(PROVIDERS)), timeout=12))
             if isinstance(suggestions, list):
                 extra = [s for s in suggestions[:4] if isinstance(s,str) and PACKAGE.fullmatch(s)]
                 terms = terms[:3]+extra+terms[3:]
