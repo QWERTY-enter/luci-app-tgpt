@@ -35,6 +35,60 @@ return view.extend({
             return window.confirm([name,risk,schedule].filter(Boolean).join('\n\n'));
         }
         const q = s => app.querySelector(s);
+        const panel = `<details id="process" hidden><summary></summary><div></div></details>
+            <button id="stop" hidden>Hentikan</button>
+            <button id="copy" hidden>Salin</button><button id="retry" hidden>Ulangi</button>`;
+        function format(el, text) {
+            el.replaceChildren();
+            for(const [index,part] of text.split(/(```[\s\S]*?```|\*\*[^*]+\*\*|`[^`]+`)/g).entries()) {
+                if(index%2===0){el.append(document.createTextNode(part));continue;}
+                const tag=part.startsWith('```')?'pre':part.startsWith('**')?'strong':part.startsWith('`')?'code':'';
+                if(!tag){el.append(document.createTextNode(part));continue;}
+                const node=document.createElement(tag);
+                const n=tag==='pre'?3:tag==='strong'?2:1;
+                node.textContent=part.slice(n,-n);
+                el.append(node);
+            }
+        }
+        function showJob(job, target, schedule){
+            const details=q('#process'), stop=q('#stop');
+            details.hidden=!job.steps;
+            if(job.steps){
+                const duration=job.active?Math.max(0,Math.floor(Date.now()/1000-job.at)):job.elapsed;
+                q('summary').textContent=`${job.steps.at(-1)} · ${duration}s`;
+                q('#process div').textContent=job.steps.join(' → ');
+            }
+            stop.hidden=!(job.active && job.mode==='ai');
+            stop.onclick=async()=>{
+                try { await call('stop',{schedule,id:job.id}); }
+                catch(err){q('output').textContent=err.message;}
+            };
+            const copy=q('#copy'), retry=q('#retry');
+            copy.hidden=job.active || !job.text;
+            copy.onclick=async()=>{
+                try { await navigator.clipboard.writeText(job.text); }
+                catch(err){
+                    const range=document.createRange();
+                    range.selectNodeContents(target);
+                    const selection=window.getSelection();
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                    if(!document.execCommand('copy')) q('output').textContent='Salin teks yang dipilih.';
+                }
+            };
+            retry.hidden=job.active || job.mode!=='ai' || schedule;
+            retry.onclick=()=>{
+                if(busy || history.length<2) return;
+                const previous=history.splice(-2);
+                page(0);
+                q('textarea').value=previous[0].content;
+                q('.go').click();
+            };
+            const log=q('article');
+            const follow=log && log.scrollHeight-log.scrollTop-log.clientHeight<48;
+            format(target,[job.text,job.error].filter(Boolean).join('\n') || (job.active?'…':'Belum ada hasil'));
+            if(follow) log.scrollTop=log.scrollHeight;
+        }
         function page(i) {
             app.innerHTML = `<style>
 :host { display:block; min-width:0; padding-bottom:calc(76px + env(safe-area-inset-bottom)); }
@@ -86,6 +140,11 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
 @container (max-width:285px) {
     nav { display:grid; grid-template-columns:1fr 1fr; }
 }
+#process { margin:8px 0; font-size:13px; color:#275b55; overflow-wrap:anywhere; }
+summary { cursor:pointer; font-weight:600; }
+#stop { color:#982f1c; background:#fff0ea; margin-bottom:8px; }
+p strong { display:inline; font:inherit; font-weight:bold; letter-spacing:normal; }
+pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding:3px; }
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -101,7 +160,7 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                 };
             }
             if (!i) {
-                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article><footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
+                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
                 q('#mode').value=chatMode;
                 q('#mode').onchange=e=>{
                     if(busy){e.target.value=chatMode;return;}
@@ -116,7 +175,12 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                 if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek RAM</button> <button>uptime</button></center>';
                 else if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
-                history.forEach(m=>log.append(E('p',{class:m.role},[document.createTextNode(m.content)])));
+                history.forEach(m=>{
+                    const node=E('p',{class:m.role});
+                    if(m.role==='assistant') format(node,m.content);
+                    else node.textContent=m.content;
+                    log.append(node);
+                });
                 requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);
                 q('#clear').onclick=()=>{if(!busy){history=[];page(0)}};
                 q('textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();q('.go').click()}};
@@ -124,14 +188,27 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                     const text=q('textarea').value.trim();
                     if(!text) return;
                     if(chatMode==='system' && !await approve(chatMode,text)) return;
-                    const reply=await call('chat',{mode:chatMode,text,history:history.slice(-8)});
-                    history.push({role:'user',content:text},{role:'assistant',content:reply.text});
-                    page(0);
+                    let job=await call('start',{mode:chatMode,text,history:history.slice(-8)});
+                    q('textarea').value='';
+                    q('output').textContent='';
+                    if(!history.length) log.replaceChildren();
+                    const target=E('p',{class:'assistant'});
+                    log.append(E('p',{class:'user'},[document.createTextNode(text)]),target);
+                    log.scrollTop=log.scrollHeight;
+                    const deadline=Date.now()+100000;
+                    while(true){
+                        showJob(job,target,false);
+                        if(!job.active) break;
+                        if(Date.now()>deadline) throw Error('Worker tidak merespons.');
+                        await new Promise(done=>setTimeout(done,650));
+                        job=await call('progress',{id:job.id});
+                    }
+                    history.push({role:'user',content:text},{role:'assistant',content:job.text||target.textContent});
                 });
             } else if(i===1) {
                 box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
                     <label>Interval (menit)<input type="number" min="5" max="1440"></label>
-                    <footer><label><input type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small><p></p>`;
+                    <footer><label><input type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<p></p>`;
                 const mode=q('#mode');
                 mode.value=c.mode||'ai';
                 q('#hint').textContent=hints[mode.value];
@@ -142,8 +219,23 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                 q('textarea').value=c.prompt;
                 q('[type=number]').value=c.interval;
                 q('[type=checkbox]').checked=c.enabled;
-                q('hr + small').textContent=c.last.at?new Date(c.last.at*1000).toLocaleString():'Hasil terakhir';
-                q('p').textContent=c.last.text||'Belum ada hasil';
+                function display(job){
+                    q('hr + small').textContent=job.at?new Date(job.at*1000).toLocaleString():'Hasil terakhir';
+                    showJob(job,q('p'),true);
+                    q('#now').disabled=!!job.active;
+                }
+                display(c.last);
+                async function poll(){
+                    if(!box.isConnected) return;
+                    try {
+                        const job=await call('progress',{schedule:true});
+                        if(!box.isConnected) return;
+                        c.last=job;
+                        display(job);
+                    } catch(err){if(box.isConnected) q('output').textContent=err.message;}
+                    setTimeout(poll,c.last.active?650:4000);
+                }
+                setTimeout(poll,c.last.active?650:4000);
                 async function save(now){
                     const data={mode:mode.value,prompt:q('textarea').value.trim(),interval:Number(q('[type=number]').value),enabled:q('[type=checkbox]').checked};
                     if(data.mode!=='ai' && (now || data.enabled)){

@@ -1,4 +1,8 @@
 #!/usr/bin/python3
+import fcntl
+import secrets
+import select
+import threading
 import hashlib
 import json
 import os
@@ -82,13 +86,17 @@ def install():
     return tag
 
 
-def ask(text, history):
+def ai_args(text, history):
     if not text.strip() or len(text) > 4000:
         raise ValueError('Prompt tidak valid')
     context = '\n'.join(m['role'] + ': ' + m['content'] for m in history[-8:])
     prompt = context[-12000:] + '\nuser: ' + text if context else 'user: ' + text
     provider = random.choice(['fx', 'isou', 'opencode'])
-    answer = execute(CORE, '--provider', provider, '--quiet', '--whole', '--', prompt, timeout=22)
+    return [CORE, '--provider', provider, '--quiet', '--', prompt]
+
+
+def ask(text, history):
+    answer = execute(*ai_args(text, history), timeout=22)
     if not answer or re.search(r'^(error|429|rate limit)', answer, re.I):
         raise ValueError('Layanan sedang tidak tersedia. Coba lagi nanti.')
     return answer[:16000]
@@ -140,6 +148,126 @@ def perform(mode, text):
     return name + '\n' + (output or 'Berhasil dijalankan.')
 
 
+# One RAM-backed slot per channel. Only the procd worker consumes queued jobs.
+def enqueue(channel, data):
+    mode = data.get('mode', 'ai')
+    text = data['text'] if channel == 'chat' else data['prompt']
+    if mode != 'ai':
+        resolve(mode, text)
+    if not text.strip() or len(text) > 4000:
+        raise ValueError()
+    path = STATE/channel
+    with (STATE/'queue.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = read(path, {})
+        if old.get('active') and time.time()-old['at'] < 100:
+            raise ValueError('Busy')
+        job = dict(id=secrets.token_hex(16), mode=mode, at=time.time(), active=True,
+                   text='', steps=['Antrean'], elapsed=0)
+        save(path, dict(job, request=dict(text=text, history=data.get('history', [])[-8:])))
+        return job
+
+
+def progress(action, data, privileged):
+    channel = 'last' if data.get('schedule') else 'chat'
+    job = read(STATE/channel, {})
+    job.pop('request', None)
+    if channel == 'chat' and (not job or job['id'] != data.get('id')):
+        return dict(error='Sesi sudah berakhir.')
+    if action == 'stop' and job.get('active'):
+        if data.get('id') != job['id'] or job['mode'] != 'ai':
+            raise PermissionError()
+        save(STATE/(channel+'.stop'), job['id'])
+    return job
+
+
+def stream(argv, emit, cancelled):
+    with tempfile.TemporaryDirectory() as home:
+        proc = subprocess.Popen(argv, cwd=home, env={'HOME':home, 'PATH':'/usr/bin:/bin', 'NO_COLOR':'1'},
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic()+60
+        raw = bytearray()
+        try:
+            while True:
+                if cancelled():
+                    raise InterruptedError()
+                if time.monotonic() > deadline:
+                    raise TimeoutError()
+                if not select.select([proc.stdout], [], [], .2)[0]:
+                    continue
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                raw.extend(chunk)
+                if len(raw) > 64000:
+                    raise ValueError()
+                emit(re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', raw.decode(errors='ignore'))[:16000])
+            if proc.wait(timeout=2):
+                raise ValueError()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            proc.stdout.close()
+
+
+def consume(channel):
+    path = STATE/channel
+    job = read(path, {})
+    request = job.pop('request', None)
+    if not request:
+        if job.get('active') and time.time()-job['at'] > 90:
+            job.update(active=False, error='Worker terputus.')
+            save(path, job)
+        return
+    start = time.monotonic()
+    last_write = 0
+
+    def publish(step=None):
+        nonlocal last_write
+        if step:
+            job['steps'].append(step)
+        last_write = time.monotonic()
+        job['elapsed'] = round(last_write-start, 1)
+        save(path, job)
+
+    def emit(text):
+        job['text'] = text
+        if len(job['steps']) == 2:
+            publish('Menerima output')
+        elif time.monotonic()-last_write > .2:
+            publish()
+
+    def cancelled():
+        return read(STATE/(channel+'.stop'), '') == job['id']
+
+    try:
+        text = request['text']
+        if job['mode'] == 'ai':
+            publish('Menunggu respons TGPT')
+            if cancelled():
+                raise InterruptedError()
+            stream(ai_args(text, request['history']), emit, cancelled)
+            if not job['text'].strip() or re.match(r'^(error|429|rate limit)', job['text'], re.I):
+                raise ValueError()
+        else:
+            name, argv = resolve(job['mode'], text)
+            publish('Menjalankan: ' + name)
+            if argv:
+                stream(argv, emit, lambda: False)
+                job['text'] = name + '\n' + (job['text'] or 'Berhasil dijalankan.')
+            else:
+                job['text'] = perform(job['mode'], text)
+        step = 'Selesai'
+    except InterruptedError:
+        step = 'Dihentikan'
+    except Exception:
+        step = 'Gagal'
+        job['error'] = 'Permintaan gagal atau melewati batas waktu.'
+    job.update(active=False, at=time.time())
+    publish(step)
+
+
 def run_task(c):
     mode = c['mode'] if 'mode' in c else 'ai'
     answer = ask(c['prompt'], []) if mode == 'ai' else perform(mode, c['prompt'])
@@ -151,6 +279,10 @@ def run(action, data, privileged=False):
     mode = data.get('mode', 'ai')
     if mode not in ('ai', 'shell', 'system') or (mode != 'ai' and not privileged):
         raise PermissionError()
+    if action in ('progress', 'stop'):
+        return progress(action, data, privileged)
+    if action == 'start':
+        return enqueue('chat', data)
     if action == 'plan':
         return dict(name=resolve(mode, data['text'])[0])
     if action == 'save':
@@ -162,9 +294,8 @@ def run(action, data, privileged=False):
         c['mode'] = mode
         if mode != 'ai':
             c['prompt'] = resolve(mode, c['prompt'])[0]
-        # Finish the explicit run before publishing a new enabled schedule.
         if data.get('immediate') is True:
-            run_task(c)
+            enqueue('last', c)
         save(CONFIG, c)
     elif action == 'chat':
         if mode != 'ai':
@@ -180,25 +311,42 @@ def run(action, data, privileged=False):
         current = version(CORE)
     except (OSError, ValueError, subprocess.SubprocessError):
         current = 'Tidak tersedia'
-    return dict(c, version=current, arch=platform.machine(), last=read(STATE/'last', {}),
+    return dict(c, version=current, arch=platform.machine(), last=progress('progress', {'schedule':True}, privileged),
                 update=read(STATE/'update', {}))
 
 
 def worker():
+    threads = {}
+    tick = 0
     while True:
-        if read(STATE/'update', {}).get('pending'):
-            try:
-                message = 'Core aktif: ' + install()
-            except Exception as err:
-                message = 'Pembaruan gagal: ' + type(err).__name__
-            save(STATE/'update', dict(message=message))
-        c = read(CONFIG, {})
-        if c.get('enabled') and time.time() - read(STATE/'last', {}).get('at', 0) >= c['interval']*60:
-            try:
-                run('now', c, privileged=True)
-            except Exception:
-                save(STATE/'last', dict(at=int(time.time()), text='Permintaan gagal.'))
-        time.sleep(3)
+        for channel in ('chat', 'last'):
+            if channel in threads and threads[channel].is_alive():
+                continue
+            state = read(STATE/channel, {})
+            if state.get('active'):
+                threads[channel] = threading.Thread(target=consume, args=(channel,))
+                threads[channel].start()
+            elif channel == 'chat' and state and time.time()-state['at'] > 300:
+                with (STATE/'queue.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if read(STATE/channel, {}).get('id') == state['id']:
+                        (STATE/channel).unlink()
+        if time.monotonic() >= tick:
+            tick = time.monotonic()+3
+            if read(STATE/'update', {}).get('pending'):
+                try:
+                    message = 'Core aktif: ' + install()
+                except Exception as err:
+                    message = 'Pembaruan gagal: ' + type(err).__name__
+                save(STATE/'update', dict(message=message))
+            c = read(CONFIG, {})
+            last = read(STATE/'last', {})
+            if c.get('enabled') and not last.get('active') and time.time()-last.get('at', 0) >= c['interval']*60:
+                try:
+                    enqueue('last', c)
+                except ValueError:
+                    pass
+        time.sleep(.5)
 
 
 if __name__ == '__main__':

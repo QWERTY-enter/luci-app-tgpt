@@ -8,7 +8,7 @@ try:
     STATE.mkdir(mode=0o700, exist_ok=True)
     action, payload = sys.argv[1:]
     data = json.loads(payload)
-    if action not in ('plan', 'chat', 'save', 'now') or data['mode'] not in ('shell', 'system'):
+    if action not in ('plan', 'start', 'chat', 'save', 'now') or data['mode'] not in ('shell', 'system'):
         raise PermissionError()
     print(json.dumps(run(action, data, privileged=True)))
 except Exception:

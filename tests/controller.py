@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
     core.CORE = core.STATE/'binary'
     core.CLI = core.STATE/'tgpt'
     core.CONFIG = core.STATE/'settings'
-    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$6"; fi\n'
+    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$5"; fi\n'
     asset = dict(name='tgpt-linux-amd64', size=len(stub), digest='sha256:'+hashlib.sha256(stub).hexdigest())
     meta = json.dumps(dict(tag_name='v2.17.0', assets=[asset])).encode()
     with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(stub)]):
@@ -61,3 +61,24 @@ with tempfile.TemporaryDirectory() as folder, patch.object(core, 'ask') as ask, 
         else:
             raise AssertionError(text)
     ask.assert_not_called()
+
+with tempfile.TemporaryDirectory() as folder:
+    core.STATE = Path(folder)
+    core.CONFIG = core.STATE/'settings'
+    core.CORE = core.STATE/'tgpt'
+    core.CORE.write_text('#!/bin/sh\nprintf awal; sleep 0.4; printf akhir\n')
+    core.CORE.chmod(0o755)
+    job = core.run('start',dict(text='tes'))
+    token = dict(id=job['id'])
+    assert 'request' not in core.run('progress', token)
+    thread = core.threading.Thread(target=core.consume,args=('chat',))
+    thread.start()
+    core.time.sleep(.2)
+    assert core.run('progress', token)['text'] == 'awal'
+    thread.join()
+    assert core.run('progress', token)['text'] == 'awalakhir'
+    core.run('save',dict(prompt='tes',enabled=True,interval=60,immediate=True))
+    job = core.run('progress',dict(schedule=True))
+    core.run('stop',dict(schedule=True,id=job['id']))
+    core.consume('last')
+    assert core.run('progress',dict(schedule=True))['steps'][-1]=='Dihentikan'
