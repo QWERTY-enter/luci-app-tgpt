@@ -1,14 +1,14 @@
-# luci-app-tgpt 2.3.0-1
+# luci-app-tgpt 2.4.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.3.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.4.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
 
-**Services → TGPT → Pengaturan → Perbarui core** mengantrekan pembaruan pada worker procd. Siapkan ruang flash untuk dua binary selama update (sekitar 36 MB total pada amd64 v2.17.0), di luar dependensi. File lama baru diganti setelah verifikasi. Digest GitHub bukan tanda tangan independen.
+**Services → TGPT → Pengaturan → Update** memeriksa SHA256SUMS di branch main dan memasang IPK yang lebih baru lewat opkg setelah konfirmasi. Installer terpisah dari service TGPT. Core diperiksa melalui GitHub Releases, termasuk saat postinst. Jika IPK tidak tersedia, update core tetap dicoba. LuCI dapat terputus sementara; muat ulang setelah selesai. Siapkan ruang flash untuk dua binary selama update (sekitar 36 MB total pada amd64 v2.17.0), di luar dependensi. File lama baru diganti setelah verifikasi. Digest GitHub bukan tanda tangan independen.
 
 Chat dan otomasi dalam mode AI memilih acak fx, isou atau opencode tanpa kunci pengguna. Prompt dan hingga delapan pesan konteks dikirim ke layanan publik yang bisa berbeda setiap permintaan. Jangan kirim rahasia. Limit dan ketersediaan mengikuti layanan. Gambar/variasi PyPI tidak disertakan. Konfigurasi lama dan API key tidak digunakan; periksa file lama `/root/.tgpt/config` dan `/etc/tgpt-ui.json` saat migrasi. Atur kembali jadwal di Otomasi.
 

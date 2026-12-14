@@ -251,20 +251,31 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
                 bind('.go',()=>save(false));
                 bind('#now',()=>save(true));
             } else {
-                box.innerHTML=`<small>aandrew-me / tgpt · GitHub Releases</small><h2>Core TGPT</h2><p></p>
-                    <button class="go">Perbarui core</button><button id="refresh">Segarkan status</button>`;
-                q('p').textContent=`${c.version} · ${c.arch}`;
+                box.innerHTML=`<h2>Update</h2><p></p>
+                    <button class="go">Update</button><button id="refresh">Segarkan status</button>`;
+                q('p').textContent=`LuCI IPK   ·   ${c.appVersion}\nCore TGPT   ·   ${c.version} (${c.arch})`;
                 q('output').textContent=c.update.message || '';
                 q('.go').disabled=!!c.update.pending;
                 bind('#refresh',async()=>{c=await call('status');page(i)});
-                bind('.go',async()=>{c=await call('update');page(i)});
-                if(c.update.pending) setTimeout(async()=>{
+                bind('.go',async()=>{
+                    if(!window.confirm('Periksa dan pasang IPK serta core terbaru dari GitHub? LuCI dapat terputus sementara. Jangan matikan router.')){
+                        q('output').textContent='Dibatalkan';
+                        return;
+                    }
+                    c=await call('update');page(i);
+                });
+                async function pollUpdate(){
                     if(!box.isConnected) return;
                     try {
                         const status=await call('status');
                         if(box.isConnected){c=status;page(i);}
-                    } catch(err){if(box.isConnected) q('output').textContent=err.message;}
-                },4000);
+                    } catch(err){
+                        if(!box.isConnected) return;
+                        q('output').textContent='Menunggu LuCI tersambung kembali…';
+                        setTimeout(pollUpdate,4000);
+                    }
+                }
+                if(c.update.pending) setTimeout(pollUpdate,4000);
             }
         }
         page(0);

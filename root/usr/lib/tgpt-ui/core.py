@@ -65,6 +65,13 @@ def install():
     digest = asset['digest']
     if not re.fullmatch('sha256:[a-f0-9]{64}', digest) or not 0 < asset['size'] <= 64000000:
         raise ValueError('Metadata binary tidak valid')
+    if CORE.is_file() and CLI.is_symlink() and CORE.stat().st_size == asset['size']:
+        checksum = hashlib.sha256()
+        with CORE.open('rb') as current:
+            for block in iter(lambda: current.read(65536), b''):
+                checksum.update(block)
+        if 'sha256:' + checksum.hexdigest() == digest and 'v' + version(CORE) == tag:
+            return tag
     url = f'https://github.com/{REPO}/releases/download/{tag}/{name}'
     with tempfile.TemporaryDirectory(dir=CORE.parent) as folder:
         candidate = Path(folder) / name
@@ -84,6 +91,96 @@ def install():
     if not CLI.is_symlink():
         CLI.symlink_to(CORE)
     return tag
+
+
+APP = 'QWERTY-enter/luci-app-tgpt'
+APP_VERSION = '2.4.0-1'
+
+
+def fetch_file(name, limit):
+    url = f'https://api.github.com/repos/{APP}/contents/{name}?ref=main'
+    request = urllib.request.Request(url, headers={'Accept':'application/vnd.github.raw+json'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        content = response.read(limit+1)
+    if not content or len(content) > limit:
+        raise ValueError('Ukuran berkas tidak valid')
+    return content
+
+
+def revision(text):
+    return tuple(map(int, re.split(r'[.-]', text)))
+
+
+def download_ipk(folder):
+    manifest = fetch_file('SHA256SUMS', 512).decode('ascii').strip()
+    match = re.fullmatch(r'([0-9a-f]{64})  (luci-app-tgpt_(\d+\.\d+\.\d+-\d+)_all\.ipk)', manifest)
+    if not match:
+        raise ValueError('Manifest IPK tidak valid')
+    digest, filename, target = match.groups()
+    if revision(target) <= revision(APP_VERSION):
+        return None, None
+    content = fetch_file(filename, 4*1024*1024)
+    if hashlib.sha256(content).hexdigest() != digest:
+        raise ValueError('SHA256 IPK tidak cocok')
+    path = Path(folder)/filename
+    path.write_bytes(content)
+    return target, path
+
+
+def update_status():
+    status = read(STATE/'update', {})
+    if status.get('pending') and time.time()-status.get('started', 0) > 600:
+        return dict(message='Waktu tunggu habis. Periksa status opkg sebelum mencoba lagi.')
+    return status
+
+
+def update_all():
+    def report(message, pending=True):
+        save(STATE/'update', dict(message=message, pending=pending, started=time.time()))
+
+    try:
+        report('Memeriksa IPK di GitHub…')
+        with tempfile.TemporaryDirectory(dir=STATE) as folder:
+            try:
+                target, path = download_ipk(folder)
+            except (OSError, ValueError) as err:
+                # Core updates remain available even if the app repository is offline.
+                report('IPK gagal diperiksa. Memeriksa core…')
+                report('IPK gagal diperiksa (' + type(err).__name__ + '). Core: ' + install(), False)
+                return
+            if not path:
+                report('IPK sudah terbaru. Memeriksa core…')
+                report('IPK ' + APP_VERSION + ' · Core ' + install(), False)
+                return
+            # postinst updates the core and restarts both TGPT and rpcd.
+            report('Memasang IPK ' + target + ' dan core…')
+            subprocess.run(['/bin/opkg', 'install', str(path)], check=True)
+            status = subprocess.check_output(['/bin/opkg', 'status', 'luci-app-tgpt'], text=True)
+            if 'Version: '+target not in status.splitlines() or not re.search(r'^Status: .* installed$', status, re.M):
+                raise ValueError('Versi terpasang tidak sesuai')
+            report('IPK ' + target + ' · Core ' + version(CORE) + '. Muat ulang halaman.', False)
+    except Exception as err:
+        report('Update gagal (' + type(err).__name__ + '). Periksa koneksi, ruang kosong dan opkg.', False)
+
+
+def launch_update():
+    # Run independently of procd's TGPT service: prerm stops that service.
+    lock = (STATE/'installer.lock').open('a')
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if any(read(STATE/key, {}).get('active') for key in ('chat', 'last')):
+            raise ValueError('Tugas masih aktif')
+        save(STATE/'update', dict(pending=True, started=time.time(), message='Menyiapkan update…'))
+        try:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), 'update-all'],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, pass_fds=(lock.fileno(),), cwd='/')
+        except OSError:
+            save(STATE/'update', dict(message='Installer tidak dapat dimulai.'))
+            raise
 
 
 def ai_args(text, history):
@@ -156,6 +253,8 @@ def enqueue(channel, data):
         resolve(mode, text)
     if not text.strip() or len(text) > 4000:
         raise ValueError()
+    if update_status().get('pending'):
+        raise ValueError('Update sedang berjalan')
     path = STATE/channel
     with (STATE/'queue.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -306,13 +405,13 @@ def run(action, data, privileged=False):
             raise ValueError('Jadwal berubah')
         run_task(c)
     elif action == 'update':
-        save(STATE/'update', dict(pending=True, message='Menunggu pembaruan…'))
+        launch_update()
     try:
         current = version(CORE)
     except (OSError, ValueError, subprocess.SubprocessError):
         current = 'Tidak tersedia'
     return dict(c, version=current, arch=platform.machine(), last=progress('progress', {'schedule':True}, privileged),
-                update=read(STATE/'update', {}))
+                appVersion=APP_VERSION, update=update_status())
 
 
 def worker():
@@ -333,12 +432,6 @@ def worker():
                         (STATE/channel).unlink()
         if time.monotonic() >= tick:
             tick = time.monotonic()+3
-            if read(STATE/'update', {}).get('pending'):
-                try:
-                    message = 'Core aktif: ' + install()
-                except Exception as err:
-                    message = 'Pembaruan gagal: ' + type(err).__name__
-                save(STATE/'update', dict(message=message))
             c = read(CONFIG, {})
             last = read(STATE/'last', {})
             if c.get('enabled') and not last.get('active') and time.time()-last.get('at', 0) >= c['interval']*60:
@@ -353,5 +446,7 @@ if __name__ == '__main__':
     STATE.mkdir(mode=0o700, exist_ok=True)
     if sys.argv[1] == 'install':
         print(install())
+    elif sys.argv[1] == 'update-all':
+        update_all()
     else:
         worker()

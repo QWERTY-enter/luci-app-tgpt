@@ -21,7 +21,11 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
         assert core.install() == 'v2.17.0'
     assert core.version(core.CLI) == '2.17.0'
     assert core.run('chat', {'text':'--config=x'})['text'] == 'user: --config=x'
-    assert core.run('update', {})['update']['pending']
+    with patch.object(core.subprocess, 'Popen') as launch:
+        core.launch_update()
+        assert core.update_status()['pending']
+        launch.assert_called_once()
+    meta = meta.replace(hashlib.sha256(stub).hexdigest().encode(), b"0"*64)
     with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(b'x'*len(stub))]):
         try:
             core.install()
@@ -82,3 +86,22 @@ with tempfile.TemporaryDirectory() as folder:
     core.run('stop',dict(schedule=True,id=job['id']))
     core.consume('last')
     assert core.run('progress',dict(schedule=True))['steps'][-1]=='Dihentikan'
+
+with tempfile.TemporaryDirectory() as folder:
+    core.STATE = Path(folder)
+    ipk = b'package'
+    digest = hashlib.sha256(ipk).hexdigest()
+    manifest = f'{digest}  luci-app-tgpt_2.10.0-1_all.ipk'.encode()
+    with patch.object(core,'fetch_file',side_effect=[manifest,ipk]), patch.object(core.subprocess,'run') as install, patch.object(core.subprocess,'check_output',return_value='Version: 2.10.0-1\nStatus: install user installed\n'), patch.object(core,'version',return_value='2.17.0'):
+        core.update_all()
+        assert install.call_args.args[0][:2] == ['/bin/opkg','install']
+        assert '2.10.0-1' in core.update_status()['message']
+    with patch.object(core,'fetch_file',side_effect=[manifest,b'bad']):
+        try:
+            core.download_ipk(folder)
+        except ValueError as err:
+            assert 'SHA256' in str(err)
+        else:
+            raise AssertionError('wrong checksum accepted')
+    with patch.object(core,'fetch_file',return_value=manifest.replace(b'2.10',b'2.1')):
+        assert core.download_ipk(folder) == (None,None)
