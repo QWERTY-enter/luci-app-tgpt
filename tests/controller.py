@@ -48,3 +48,15 @@ with patch.object(core, 'ask', return_value='uptime') as ask, patch.object(core,
         pass
     else:
         raise AssertionError('auto without shell')
+
+import runpy
+command = runpy.run_path('root/usr/lib/tgpt-ui/system-actions')['command']
+assert command('hostname', 'router-1') == ['/bin/busybox', 'hostname', 'router-1']
+assert command('cron:enable') == ['/etc/init.d/cron', 'enable']
+assert command('sysntpd:restart') == ['/etc/init.d/sysntpd', 'restart']
+for action, value in [('hostname','-f'), ('hostname','a; date'), ('unknown:restart',''), ('cron:stop','')]:
+    try:
+        command(action, value)
+    except ValueError:
+        continue
+    raise AssertionError(action)

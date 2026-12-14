@@ -9,4 +9,4 @@ for part in data control; do
  [ "$part" != data ] || src="$d/data"
  tar --owner=0 --group=0 --format=gnu -czf "$d/$part.tar.gz" -C "$src" .
 done
-tar --owner=0 --group=0 --format=gnu -czf luci-app-tgpt_2.0.1-1_all.ipk -C "$d" ./debian-binary ./data.tar.gz ./control.tar.gz
+tar --owner=0 --group=0 --format=gnu -czf luci-app-tgpt_2.1.0-1_all.ipk -C "$d" ./debian-binary ./data.tar.gz ./control.tar.gz

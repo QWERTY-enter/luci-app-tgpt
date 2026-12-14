@@ -68,10 +68,54 @@ return view.extend({
                 box.innerHTML=`<h2>Teks</h2>
                     <label class="toggle"><input type="checkbox" role="switch" id="shell">Shell (-s)</label>
                     <label class="toggle"><input type="checkbox" role="switch" id="auto" disabled>Auto (-y) · terbatas</label>
-                    <div><small></small></div>
+                    <label class="toggle"><input type="checkbox" role="switch" id="system">Sistem</label>
+                    <div id="admin" hidden>
+                        <h2>Administrasi lokal</h2>
+                        <select aria-label="Tindakan sistem">
+                            <option value="hostname">Ubah hostname hingga reboot</option>
+                            <option value="cron:restart">Mulai ulang Cron</option>
+                            <option value="cron:enable">Aktifkan Cron saat boot</option>
+                            <option value="cron:disable">Nonaktifkan Cron saat boot</option>
+                            <option value="sysntpd:restart">Mulai ulang sinkronisasi waktu</option>
+                            <option value="sysntpd:enable">Aktifkan sinkronisasi waktu saat boot</option>
+                            <option value="sysntpd:disable">Nonaktifkan sinkronisasi waktu saat boot</option>
+                        </select>
+                        <input id="hostname" maxlength="63" placeholder="Hostname baru">
+                        <button id="apply">Tinjau perubahan</button>
+                    </div>
+                    <div id="manual"><div><small></small></div>
                     <textarea rows="5" maxlength="3800" placeholder="Prompt tanpa riwayat"></textarea>
-                    <button class="go">Jalankan</button><p hidden></p>`;
+                    <button class="go">Jalankan</button><p hidden></p></div>`;
                 const shell=q('#shell'), auto=q('#auto');
+                const system=q('#system'), choice=q('#admin select'), hostname=q('#hostname');
+                choice.onchange=()=>{hostname.style.display=choice.value==='hostname'?'block':'none';};
+                system.onchange=()=>{
+                    if(system.checked && !window.confirm('Aktifkan mode Sistem?\n\nPerubahan lokal dapat mengganggu jadwal dan sinkronisasi waktu. Pengaturan boot bertahan setelah reboot. Tidak ada perintah AI yang dijalankan dalam mode ini.')) system.checked=false;
+                    shell.checked=auto.checked=false;
+                    shell.disabled=system.checked;
+                    shell.onchange();
+                    q('#admin').hidden=!system.checked;
+                    q('#manual').hidden=system.checked;
+                    q('output').textContent='';
+                };
+                bind('#apply',async()=>{
+                    if(!system.checked) return;
+                    const action=choice.value;
+                    const value=action==='hostname'?hostname.value.trim():'';
+                    if(action==='hostname' && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value)) throw Error('Hostname tidak valid.');
+                    const label=choice.selectedOptions[0].textContent+(value?' → '+value:'');
+                    if(!window.confirm('Terapkan pada router ini?\n\n'+label)){
+                        q('output').textContent='Dibatalkan';
+                        return;
+                    }
+                    system.checked=false;
+                    system.onchange();
+                    const result=await fs.exec('/usr/lib/tgpt-ui/system-actions',[action,value || '-']);
+                    if(result.code || !result.stdout) throw Error('Akses sistem ditolak.');
+                    const status=JSON.parse(result.stdout);
+                    if(!status.ok) throw Error(status.error);
+                    q('output').textContent='Berhasil: '+label;
+                });
                 shell.onchange=auto.onchange=()=>{
                     auto.disabled=!shell.checked;
                     if(!shell.checked) auto.checked=false;
