@@ -14,14 +14,18 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
     core.CORE = core.STATE/'binary'
     core.CLI = core.STATE/'tgpt'
     core.CONFIG = core.STATE/'settings'
-    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$6"; fi\n'
+    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$5"; fi\n'
     asset = dict(name='tgpt-linux-amd64', size=len(stub), digest='sha256:'+hashlib.sha256(stub).hexdigest())
     meta = json.dumps(dict(tag_name='v2.17.0', assets=[asset])).encode()
     with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(stub)]):
         assert core.install() == 'v2.17.0'
     assert core.version(core.CLI) == '2.17.0'
     assert core.run('chat', {'text':'--config=x'})['text'] == 'user: --config=x'
-    assert core.run('update', {})['update']['pending']
+    with patch.object(core.subprocess, 'Popen') as launch:
+        core.launch_update()
+        assert core.update_status()['pending']
+        launch.assert_called_once()
+    meta = meta.replace(hashlib.sha256(stub).hexdigest().encode(), b"0"*64)
     with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(b'x'*len(stub))]):
         try:
             core.install()
@@ -31,32 +35,73 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
             raise AssertionError('corrupt update accepted')
     assert core.CORE.read_bytes() == stub
 
-with patch.object(core, 'ask', return_value='uptime') as ask, patch.object(core, 'execute', return_value='ok') as execute:
-    request = dict(text='lama aktif', shell=True)
-    assert core.run('tx', request)['text'] == 'uptime'
-    execute.assert_not_called()
-    request['auto'] = True
-    assert core.run('tx', request)['text'] == 'uptime\n\nok'
-    execute.assert_called_once_with('/bin/busybox', 'uptime')
-    ask.return_value = 'uptime; date'
-    assert 'error' in core.run('tx', request)
-    execute.assert_called_once()
-    request['shell'] = False
-    try:
-        core.run('tx', request)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('auto without shell')
+with tempfile.TemporaryDirectory() as folder, patch.object(core, 'ask') as ask, patch('os.sync') as sync:
+    core.STATE = Path(folder)
+    core.CONFIG = core.STATE/'settings'
+    core.CACHE = core.STATE/'drop_caches'
+    data = dict(mode='system', text='Bersihkan cache system')
+    for action in ('chat','save','now'):
+        try:
+            core.run(action, data)
+        except PermissionError:
+            continue
+        else:
+            raise AssertionError(action)
+    assert core.run('plan', data, True)['name'] == 'bersihkan cache sistem'
+    sync.assert_not_called()
+    core.run('chat', data, True)
+    assert core.CACHE.read_text() == '3\n'
+    c = core.run('save', dict(mode='system',prompt=data['text'],interval=60,enabled=True), True)
+    core.run('now', c, True)
+    assert sync.call_count == 2
+    with patch.object(core, 'execute', return_value='ok') as execute:
+        core.run('chat', dict(mode='shell',text='cek ram'), True)
+        execute.assert_called_once_with('/bin/busybox','free',timeout=15)
+    for text in ('hostname -f','restart cron; date','bersihkan cache sistem && date'):
+        try:
+            core.resolve('system',text)
+        except ValueError:
+            continue
+        else:
+            raise AssertionError(text)
+    ask.assert_not_called()
 
-import runpy
-command = runpy.run_path('root/usr/lib/tgpt-ui/system-actions')['command']
-assert command('hostname', 'router-1') == ['/bin/busybox', 'hostname', 'router-1']
-assert command('cron:enable') == ['/etc/init.d/cron', 'enable']
-assert command('sysntpd:restart') == ['/etc/init.d/sysntpd', 'restart']
-for action, value in [('hostname','-f'), ('hostname','a; date'), ('unknown:restart',''), ('cron:stop','')]:
-    try:
-        command(action, value)
-    except ValueError:
-        continue
-    raise AssertionError(action)
+with tempfile.TemporaryDirectory() as folder:
+    core.STATE = Path(folder)
+    core.CONFIG = core.STATE/'settings'
+    core.CORE = core.STATE/'tgpt'
+    core.CORE.write_text('#!/bin/sh\nprintf awal; sleep 0.4; printf akhir\n')
+    core.CORE.chmod(0o755)
+    job = core.run('start',dict(text='tes'))
+    token = dict(id=job['id'])
+    assert 'request' not in core.run('progress', token)
+    thread = core.threading.Thread(target=core.consume,args=('chat',))
+    thread.start()
+    core.time.sleep(.2)
+    assert core.run('progress', token)['text'] == 'awal'
+    thread.join()
+    assert core.run('progress', token)['text'] == 'awalakhir'
+    core.run('save',dict(prompt='tes',enabled=True,interval=60,immediate=True))
+    job = core.run('progress',dict(schedule=True))
+    core.run('stop',dict(schedule=True,id=job['id']))
+    core.consume('last')
+    assert core.run('progress',dict(schedule=True))['steps'][-1]=='Dihentikan'
+
+with tempfile.TemporaryDirectory() as folder:
+    core.STATE = Path(folder)
+    ipk = b'package'
+    digest = hashlib.sha256(ipk).hexdigest()
+    manifest = f'{digest}  luci-app-tgpt_2.10.0-1_all.ipk'.encode()
+    with patch.object(core,'fetch_file',side_effect=[manifest,ipk]), patch.object(core.subprocess,'run') as install, patch.object(core.subprocess,'check_output',return_value='Version: 2.10.0-1\nStatus: install user installed\n'), patch.object(core,'version',return_value='2.17.0'):
+        core.update_all()
+        assert install.call_args.args[0][:2] == ['/bin/opkg','install']
+        assert '2.10.0-1' in core.update_status()['message']
+    with patch.object(core,'fetch_file',side_effect=[manifest,b'bad']):
+        try:
+            core.download_ipk(folder)
+        except ValueError as err:
+            assert 'SHA256' in str(err)
+        else:
+            raise AssertionError('wrong checksum accepted')
+    with patch.object(core,'fetch_file',return_value=manifest.replace(b'2.10',b'2.1')):
+        assert core.download_ipk(folder) == (None,None)

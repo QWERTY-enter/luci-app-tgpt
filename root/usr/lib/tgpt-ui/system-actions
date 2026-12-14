@@ -1,26 +1,15 @@
 #!/usr/bin/python3
-"""Separate rpcd permission; never accept provider output or shell strings."""
+"""Local operations only: protected by the separate system ACL."""
 import json
-import re
-import subprocess
 import sys
+from core import STATE, run
 
-
-def command(action, value=''):
-    if action == 'hostname' and re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', value):
-        return ['/bin/busybox', 'hostname', value]
-    for service in ('cron', 'sysntpd'):
-        for operation in ('restart', 'enable', 'disable'):
-            if action == service + ':' + operation:
-                return ['/etc/init.d/' + service, operation]
-    raise ValueError('Invalid action')
-
-
-if __name__ == '__main__':
-    try:
-        subprocess.run(command(*sys.argv[1:]), timeout=15, check=True,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-        print(json.dumps(dict(ok=True)))
-    except (ValueError, TypeError, OSError, subprocess.SubprocessError):
-        print(json.dumps(dict(error='Tindakan gagal. Periksa layanan dan izin.')))
+try:
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    action, payload = sys.argv[1:]
+    data = json.loads(payload)
+    if action not in ('plan', 'start', 'chat', 'save', 'now') or data['mode'] not in ('shell', 'system'):
+        raise PermissionError()
+    print(json.dumps(run(action, data, privileged=True)))
+except Exception:
+    print(json.dumps(dict(error='Periksa perintah lokal, izin sistem, dan interval jadwal.')))
