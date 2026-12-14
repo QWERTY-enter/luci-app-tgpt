@@ -1,6 +1,7 @@
 'use strict';
 'require view';
 'require fs';
+'require tgptmarkdown';
 
 async function call(action, data = {}) {
     const local = data.mode && data.mode !== 'ai';
@@ -55,16 +56,84 @@ return view.extend({
             <button id="stop" hidden>Hentikan</button>
             <button id="copy" hidden>Salin</button><button id="retry" hidden>Ulangi</button>`;
         function format(el, text) {
-            el.replaceChildren();
-            for(const [index,part] of text.split(/(```[\s\S]*?```|\*\*[^*]+\*\*|`[^`]+`)/g).entries()) {
-                if(index%2===0){el.append(document.createTextNode(part));continue;}
-                const tag=part.startsWith('```')?'pre':part.startsWith('**')?'strong':part.startsWith('`')?'code':'';
-                if(!tag){el.append(document.createTextNode(part));continue;}
-                const node=document.createElement(tag);
-                const n=tag==='pre'?3:tag==='strong'?2:1;
-                node.textContent=part.slice(n,-n);
-                el.append(node);
+            if(el.classList.contains('terminal')) el.textContent=text;
+            else el.innerHTML=tgptmarkdown.render(text);
+        }
+
+        // Parse each snapshot once, then reveal its text without splitting HTML tags.
+        function* reveal(parent, source) {
+            for(const node of source.childNodes){
+                if(node.nodeType===3){
+                    const out=parent.appendChild(document.createTextNode(''));
+                    for(const part of node.data.match(/\s+|\S+\s*/gu)||[]){
+                        out.appendData(part);
+                        if(part.trim()) yield;
+                    }
+                } else {
+                    yield* reveal(parent.appendChild(node.cloneNode(false)),node);
+                }
             }
+        }
+
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+        function followOutput(log){
+            if(!log || log.frame) return;
+            function move(){
+                log.frame=0;
+                if(!log.isConnected || log.paused) return;
+                const remaining=log.scrollHeight-log.clientHeight-log.scrollTop;
+                if(remaining<=1) return;
+                log.scrollTop+=reduced.matches?remaining:Math.max(1,remaining*.24);
+                log.frame=requestAnimationFrame(move);
+            }
+            log.frame=requestAnimationFrame(move);
+        }
+
+        function paint(job,target,schedule){
+            const text=[job.text,job.error].filter(Boolean).join('\n') || (job.active?'…':'Belum ada hasil');
+            const previous=target.playback;
+            if(previous && previous.text===text && previous.id===job.id && previous.active===job.active) return;
+            if(previous) cancelAnimationFrame(previous.frame);
+            const state=target.playback={id:job.id,text,active:job.active,shown:0};
+            const log=schedule?null:q('article');
+            target.classList.toggle('terminal',job.mode==='shell'||job.mode==='agent');
+            if(job.mode!=='ai'||!job.text||job.error||reduced.matches||
+               (schedule && !previous && !job.active)||job.steps?.at(-1)==='Dihentikan'){
+                format(target,text);
+                followOutput(log);
+                return;
+            }
+            const source=document.createElement('div');
+            // A streamed snapshot can end before the closing emphasis delimiter.
+            let preview=text;
+            if(job.active && !text.includes('`')){
+                const tail=text.split('\n').pop();
+                for(const marker of ['**','__','~~']){
+                    if(tail.split(marker).length%2===0)
+                        preview=preview.endsWith(marker)?preview.slice(0,-2):preview.trimEnd()+marker;
+                }
+            }
+            format(source,preview);
+            const words=reveal(target,source);
+            target.replaceChildren();
+            if(previous?.id===job.id && text.startsWith(previous.text)){
+                for(;state.shown<previous.shown;state.shown++) if(words.next().done) return;
+            }
+            // Catch up on large buffered responses without a long typing delay.
+            const remaining=Math.max(1,(source.textContent.match(/\S+/gu)||[]).length-state.shown);
+            const interval=Math.min(48,(job.active?680:3200)/remaining);
+            const start=performance.now(), offset=state.shown;
+            function tick(now){
+                if(!target.isConnected || target.playback!==state) return;
+                const limit=offset+1+Math.floor((now-start)/interval);
+                if(state.shown<limit) followOutput(log);
+                while(state.shown<limit){
+                    if(words.next().done) return;
+                    state.shown++;
+                }
+                state.frame=requestAnimationFrame(tick);
+            }
+            tick(start);
         }
         function showJob(job, target, schedule){
             const details=q('#process'), stop=q('#stop');
@@ -100,11 +169,7 @@ return view.extend({
                 q('textarea').value=previous[0].content;
                 q('.go').click();
             };
-            const log=q('article');
-            const follow=log && log.scrollHeight-log.scrollTop-log.clientHeight<48;
-            target.classList.toggle('terminal',job.mode==='shell'||job.mode==='agent');
-            format(target,[job.text,job.error].filter(Boolean).join('\n') || (job.active?'…':'Belum ada hasil'));
-            if(follow) log.scrollTop=log.scrollHeight;
+            paint(job,target,schedule);
         }
         function page(i) {
             app.innerHTML = `<style>
@@ -119,7 +184,7 @@ return view.extend({
 header, nav, footer, .toggle { display:flex; align-items:center; gap:8px; }
 header, footer { flex-wrap:wrap; }
 header { margin:4px 0 16px; gap:16px; }
-strong { display:flex; align-items:center; gap:10px; font-size:21px; letter-spacing:-.6px; margin-right:auto; }
+header strong { display:flex; align-items:center; gap:10px; font-size:21px; letter-spacing:-.6px; margin-right:auto; }
 b { display:inline-grid; place-items:center; background:#10695d; color:white; border-radius:12px; width:36px; height:36px; }
 nav { background:#e1ebe9; border-radius:13px; padding:4px; gap:2px; }
 button { cursor:pointer; border:0; background:transparent; color:#36575a; padding:10px 13px; border-radius:10px; font:600 14px system-ui; min-height:40px; }
@@ -141,8 +206,8 @@ textarea::placeholder { color:#566f70; }
 footer textarea { flex:1; margin:0; }
 footer:has(#clear) { border-bottom:1px solid #e1ebe9; padding-bottom:6px; }
 #clear { padding:6px; color:#10695d; }
-p { white-space:pre-wrap; overflow-wrap:anywhere; color:#163337; background:#eff4f3; padding:13px; border-radius:14px; margin:12px 0; }
-article p { max-width:92%; width:fit-content; border-bottom-left-radius:4px; }
+section > p, .assistant, .user { white-space:pre-wrap; overflow-wrap:anywhere; color:#163337; background:#eff4f3; padding:13px; border-radius:14px; margin:12px 0; }
+article > .assistant, article > .user { max-width:92%; width:fit-content; border-bottom-left-radius:4px; }
 .user { margin-left:auto; background:#d5f2e8; border-radius:14px 14px 4px 14px; }
 output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-wrap:anywhere; }
 @container (max-width:560px) {
@@ -160,14 +225,32 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
 #process { margin:8px 0; font-size:13px; color:#275b55; overflow-wrap:anywhere; }
 summary { cursor:pointer; font-weight:600; }
 #stop { color:#982f1c; background:#fff0ea; margin-bottom:8px; }
-p strong { display:inline; font:inherit; font-weight:bold; letter-spacing:normal; }
+.assistant strong { display:inline; font:inherit; font-weight:bold; letter-spacing:normal; }
 pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding:3px; }
 .approval { display:flex; align-items:center; gap:9px; margin:12px 0; font-size:13px; cursor:pointer; }
 #autoApprove { appearance:none; width:38px; height:22px; border-radius:20px; background:#667f81; padding:3px; margin:0; cursor:pointer; }
 #autoApprove::before { content:""; display:block; width:16px; height:16px; background:white; border-radius:50%; }
 #autoApprove:checked { background:#10695d; }
 #autoApprove:checked::before { transform:translateX(16px); }
-p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-width:100%; }
+.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-width:100%; }
+article { overflow-anchor:none; overscroll-behavior:contain; }
+.assistant:not(.terminal) { white-space:normal; line-height:1.65; }
+.assistant :is(h1,h2,h3,h4,h5,h6) { margin:1em 0 .45em; font-size:1.08em; line-height:1.35; color:#114f48; }
+.assistant h1 { font-size:1.28em; }
+.assistant h2 { font-size:1.17em; }
+.assistant :is(p,ul,ol,blockquote,pre,table) { margin:.65em 0; }
+.assistant :is(ul,ol) { padding-left:1.45em; }
+.assistant li + li { margin-top:.3em; }
+.assistant blockquote { border-left:3px solid #46968b; padding-left:12px; color:#395858; }
+.assistant a { color:#006857; text-underline-offset:3px; }
+.assistant pre { padding:13px; overflow:auto; white-space:pre; background:#142f35; color:#e3faf6; border-radius:10px; }
+.assistant pre code { padding:0; background:none; white-space:inherit; }
+.assistant table { display:block; overflow:auto; border-collapse:collapse; font-size:.92em; }
+.assistant th,.assistant td { padding:7px 10px; border:1px solid #b9d3cf; }
+.assistant th { background:#d8ebe7; }
+.assistant hr { border:0; border-top:1px solid #bed6d2; }
+.assistant > :first-child { margin-top:0; }
+.assistant > :last-child { margin-bottom:0; }
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -194,13 +277,19 @@ p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-widt
                 };
                 q('small').textContent = hints[chatMode];
                 const log = q('article');
+                let lastTop=0;
+                log.addEventListener('scroll',()=>{
+                    if(log.scrollTop<lastTop-1) log.paused=true;
+                    else if(log.scrollHeight-log.clientHeight-log.scrollTop<20) log.paused=false;
+                    lastTop=log.scrollTop;
+                },{passive:true});
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
                 if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek sistem</button> <button>Cek RAM</button></center>';
                 else if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>{
-                    const node=E('p',{class:m.role});
+                    const node=E('div',{class:m.role});
                     if(m.role==='assistant'){
                         if(['agent','shell'].includes(chatMode)) node.classList.add('terminal');
                         format(node,m.content);
@@ -219,9 +308,10 @@ p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-widt
                     q('textarea').value='';
                     q('output').textContent='';
                     if(!history.length) log.replaceChildren();
-                    const target=E('p',{class:'assistant'});
+                    const target=E('div',{class:'assistant'});
                     log.append(E('p',{class:'user'},[document.createTextNode(text)]),target);
-                    log.scrollTop=log.scrollHeight;
+                    log.paused=false;
+                    followOutput(log);
                     const deadline=Date.now()+100000;
                     let failures=0;
                     while(true){
@@ -244,7 +334,7 @@ p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-widt
             } else if(i===1) {
                 box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>${approval}
                     <label>Interval (menit)<input type="number" min="5" max="1440"></label>
-                    <footer><label><input id="scheduled" type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<p></p>`;
+                    <footer><label><input id="scheduled" type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<div class="assistant"></div>`;
                 const mode=q('#mode');
                 mode.value=c.mode||'ai';
                 setupApproval('schedule',mode.value);
@@ -259,7 +349,7 @@ p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-widt
                 q('#scheduled').checked=c.enabled;
                 function display(job){
                     q('hr + small').textContent=job.at?new Date(job.at*1000).toLocaleString():'Hasil terakhir';
-                    showJob(job,q('p'),true);
+                    showJob(job,q('.assistant'),true);
                     q('#now').disabled=!!job.active;
                 }
                 display(c.last);
