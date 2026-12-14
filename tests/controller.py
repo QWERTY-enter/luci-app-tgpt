@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
     core.CORE = core.STATE/'binary'
     core.CLI = core.STATE/'tgpt'
     core.CONFIG = core.STATE/'settings'
-    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$5"; fi\n'
+    stub = b'#!/bin/sh\nif [ "$1" = --version ]; then echo tgpt 2.17.0; else echo "$7"; fi\n'
     asset = dict(name='tgpt-linux-amd64', size=len(stub), digest='sha256:'+hashlib.sha256(stub).hexdigest())
     meta = json.dumps(dict(tag_name='v2.17.0', assets=[asset])).encode()
     with patch('urllib.request.urlopen', side_effect=[io.BytesIO(meta),io.BytesIO(stub)]):
@@ -228,3 +228,18 @@ with tempfile.TemporaryDirectory() as folder, patch.object(core,'run',return_val
     schedule=dict(mode='system',prompt='restart cron',interval=60,enabled=True)
     assert '60 menit' in core.local_request('save',schedule)['note']
     assert core.local_request('save',dict(schedule,enabled=False))['ok']
+
+# Every provider and turn must carry the OpenWrt context as a separate argument.
+with tempfile.TemporaryDirectory() as folder:
+    release = Path(folder)/'openwrt_release'
+    with patch.object(core,'OPENWRT_RELEASE',release), patch('platform.machine',return_value='aarch64'):
+        assert 'OpenWrt release: unknown' in core.openwrt_prompt()
+        release.write_text("DISTRIB_RELEASE='24.10.2'\nDISTRIB_DESCRIPTION='PRIVATE_VALUE'\n")
+        for provider in core.PROVIDERS:
+            for history in ([],[{'role':'assistant','content':'previous'}]):
+                argv=core.ai_args('edit file',history,provider)
+                pre=argv[argv.index('--preprompt')+1]
+                assert all(word in pre for word in ('OpenWrt','24.10.2','aarch64','BusyBox ash','ls -la','UCI','vi','backup'))
+                assert 'PRIVATE_VALUE' not in pre
+                assert argv[-2]=='--' and argv[-1].endswith('user: edit file')
+assert core.route('ls directory /etc/config')['local']=='ls -la /etc/config'

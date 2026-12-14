@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.9.1-1'
+APP_VERSION = '2.9.2-1'
 
 
 def fetch_file(name, limit):
@@ -191,12 +191,33 @@ class ServiceError(Exception):
     pass
 
 
+OPENWRT_RELEASE = Path('/etc/openwrt_release')
+OPENWRT_PROMPT = """You are the OpenWrt router assistant embedded in LuCI. The target is this OpenWrt device, not a desktop Linux host. Answer in the user's language. Preserve any requested machine-readable format exactly (JSON only or command name only, no Markdown).
+For device tasks use BusyBox ash (/bin/sh), POSIX syntax, absolute paths, quoted arguments, opkg, UCI, ubus and /etc/init.d/<service>. Avoid bash-only syntax, GNU-only flags, sudo, apt and systemctl. Check optional tools with command -v. Never invent device state, installed packages, file contents or execution results.
+For directory listings prefer ls -la /tmp or ls -la /etc/config, adapting the path to the request. LuCI runs supported listings and diagnostics locally. Do not claim that you ran commands or that this device lacks a shell. If a command requires the user's terminal, label it clearly.
+For system file edits clarify the target and intended change first. Prefer UCI for /etc/config: inspect only relevant options, back up the affected file, preview uci changes, explain how to revert before commit, commit only the affected package, reload the relevant service and verify. For plain text use BusyBox vi after a backup. Explain restoration after commit. /tmp is volatile. Warn of connectivity loss before network changes. Never request secrets, private keys or full config dumps. Changes require administrator approval; generated text is not execution."""
+
+
+def openwrt_prompt():
+    # Only send a numeric release and architecture, never raw firmware metadata.
+    try:
+        release = OPENWRT_RELEASE.read_text(errors='replace')
+    except OSError:
+        release = ''
+    match = re.search(r"^DISTRIB_RELEASE=['\"]?(\d{2}\.\d{1,2}(?:\.\d{1,3})?|SNAPSHOT)['\"]?$", release, re.M)
+    version = match[1] if match else 'unknown'
+    arch = platform.machine()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,24}', arch):
+        arch = 'unknown'
+    return f'{OPENWRT_PROMPT}\nOpenWrt release: {version}; architecture: {arch}.'
+
+
 def ai_args(text, history, provider):
     if not text.strip() or len(text) > 4000:
         raise ValueError('Prompt tidak valid')
     context = '\n'.join(m['role'] + ': ' + m['content'] for m in history[-8:])
     prompt = context[-12000:] + '\nuser: ' + text if context else 'user: ' + text
-    return [CORE, '--provider', provider, '--quiet', '--', prompt]
+    return [CORE, '--provider', provider, '--quiet', '--preprompt', openwrt_prompt(), '--', prompt]
 
 
 def failure_reason(message):
@@ -394,7 +415,7 @@ def listing(text, previous=''):
         flags, path = command.groups()
     else:
         request = re.fullmatch(
-            r'(?:list|show|lihat|tampilkan|daftar|buka|cek|periksa|apa)(?: (?:isi|files?|semua|directory|direktori|folder|di|in|of|yang|ada))* ([a-z0-9_/.-]+)', text)
+            r'(?:ls|list|show|lihat|tampilkan|daftar|buka|cek|periksa|apa)(?: (?:isi|files?|semua|directory|direktori|folder|di|in|of|yang|ada))* ([a-z0-9_/.-]+)', text)
         if not request:
             return None
         flags, path = 'la', request[1]

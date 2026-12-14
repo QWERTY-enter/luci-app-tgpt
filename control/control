@@ -1,5 +1,5 @@
 Package: luci-app-tgpt
-Version: 2.9.1-1
+Version: 2.9.2-1
 Architecture: all
 Depends: luci-base, rpcd-mod-file, python3, ca-bundle
 Section: luci
