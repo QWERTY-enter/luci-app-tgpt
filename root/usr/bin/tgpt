@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH=/usr/lib/tgpt-ui
+exec /usr/bin/python3 -m tgpt.main "$@"

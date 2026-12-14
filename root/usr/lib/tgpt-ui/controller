@@ -1,11 +1,39 @@
 #!/usr/bin/python3
 import json, sys, os, time, tempfile, contextlib, io, ssl
-import requests
+import requests, base64, configparser
+from pathlib import Path
 from tgpt.gpt_client import GPTClient
 
-config = '/etc/tgpt-ui.json'
+config = Path('/root/.tgpt/config')
 result = '/tmp/tgpt-ui-result'
-defaults = dict(model='gpt-4o-mini', tokens=512, temperature=0.7, interval=60, prompt='', enabled=False, key='')
+defaults = dict(model='gpt-3.5-turbo', tokens=150, width=80, number=1, image_size='medium', temperature=0.7, interval=60, prompt='', enabled=False, key='')
+
+
+def settings():
+    if not config.exists():
+        return {**defaults, **read('/etc/tgpt-ui.json', {})}
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(config)
+    c = defaults.copy()
+    for k, v in defaults.items():
+        name = {'key': 'api', 'tokens': 'max_tokens'}.get(k, k)
+        section = 'automation' if k in ('prompt', 'interval', 'enabled') else 'DEFAULT'
+        raw = ini.get(section, name, fallback=str(v))
+        c[k] = raw.lower() == 'true' if isinstance(v, bool) else type(v)(raw)
+    return c
+
+
+def store(c):
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(config)
+    for key, val in c.items():
+        if key not in ('enabled', 'interval', 'prompt'):
+            ini['DEFAULT'][{'key':'api', 'tokens':'max_tokens'}.get(key, key)] = str(val)
+    ini['automation'] = {k: str(c[k]) for k in ('enabled', 'interval', 'prompt')}
+    config.parent.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode='w', dir=config.parent, delete=False) as f:
+        ini.write(f)
+    os.replace(f.name, config)
 
 
 def read(path, fallback):
@@ -28,7 +56,7 @@ def bounded(*args, **kwargs):
 requests.post = bounded
 
 
-def ask(c, prompt, history=None):
+def ask(c, prompt, history=None, count=1):
     if not c['key']:
         return 'Tambahkan API key di Pengaturan.'
     if not prompt.strip() or len(prompt) > 4000:
@@ -36,23 +64,55 @@ def ask(c, prompt, history=None):
     client = GPTClient(c['key'], c['model'], c['tokens'], c['temperature'])
     client.chat_history = (history or [])[-8:]
     with contextlib.redirect_stdout(io.StringIO()):
-        answers = client.completion(prompt)
-    return (answers and answers[0]) or 'Permintaan gagal. Periksa koneksi, model, dan API key.'
+        answers = client.completion(prompt, n=count)
+    return '\n\n'.join(answers) or 'Permintaan gagal. Periksa koneksi, model, dan API key.'
+
+
+def image(c, data, variation):
+    client = GPTClient(c['key']).image_handler
+    # Return signed URLs to the browser instead of downloading files as root.
+    client.save_image = lambda item, path: item['url']
+    opts = dict(n=c['number'], size=c['image_size'])
+    with contextlib.redirect_stdout(io.StringIO()):
+        if variation:
+            png = base64.b64decode(data['png'], validate=True)
+            if len(png) > 61440 or not png.startswith(b'\x89PNG\r\n\x1a\n'):
+                raise ValueError()
+            with tempfile.NamedTemporaryFile(suffix='.png') as f:
+                f.write(png)
+                f.flush()
+                urls = client.generate_variation(f.name, **opts)
+        else:
+            urls = client.generate_image(data['text'], **opts)
+    if not urls or not all(u.startswith('https://') for u in urls):
+        return dict(error='API gambar TGPT gagal. Periksa dukungan model lama.')
+    return dict(urls=urls)
 
 
 def run(action, data):
-    c = read(config, defaults)
-    if action == 'save':
-        for k in defaults:
+    c = settings()
+    if action in ('save', 'chat', 'tx', 'gi', 'gv'):
+        allowed = defaults if action == 'save' else ('temperature', 'tokens', 'number', 'image_size')
+        for k in allowed:
             if k in data and (k != 'key' or data[k]):
                 c[k] = data[k]
-        if not (1 <= int(c['tokens']) <= 4096 and 0 <= float(c['temperature']) <= 2
-                and 5 <= int(c['interval']) <= 1440 and c['model'].strip()
+        for k, low, high in [('tokens',1,4096), ('width',20,240), ('interval',5,1440), ('number',1,10)]:
+            if type(c[k]) is not int or not low <= c[k] <= high:
+                raise ValueError()
+        if not (0 <= c['temperature'] <= 2 and c['model'].strip()
+                and c['image_size'] in ('small','medium','large')
                 and len(c['prompt']) <= 4000 and (not c['enabled'] or (c['prompt'].strip() and c['key']))):
             raise ValueError()
-        save(config, c)
-    elif action == 'chat':
-        return dict(text=ask(c, data['text'], data.get('history')))
+        if action == 'save':
+            store(c)
+        elif not c['key']:
+            return dict(error='Tambahkan API key di Pengaturan.')
+        elif action in ('gi', 'gv'):
+            return image(c, data, action == 'gv')
+        else:
+            chat = action == 'chat'
+            return dict(text=ask(c, data['text'], data.get('history') if chat else None,
+                                 1 if chat else c['number']))
     elif action == 'now':
         save(result, dict(at=int(time.time()), text=ask(c, c['prompt'])))
     return dict(c, key='', configured=bool(c['key']), last=read(result, {}))
@@ -65,7 +125,7 @@ if __name__ == '__main__':
         GPTClient('test')
     elif action == 'worker':
         while True:
-            c = read(config, defaults)
+            c = settings()
             if c['enabled'] and time.time() - read(result, {}).get('at', 0) >= c['interval'] * 60:
                 run('now', {})
             time.sleep(30)
