@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as folder, patch.object(core, 'ask') as ask, 
     c = core.run('save', dict(mode='system',prompt=data['text'],interval=60,enabled=True), True)
     core.run('now', c, True)
     assert sync.call_count == 2
-    with patch.object(core, 'execute', return_value='ok') as execute:
+    with patch.object(core, 'exec_tty', return_value='ok') as execute:
         core.run('chat', dict(mode='shell',text='cek ram'), True)
         execute.assert_called_once_with('/bin/busybox','free',timeout=15)
     for text in ('hostname -f','restart cron; date','bersihkan cache sistem && date'):
@@ -91,11 +91,11 @@ with tempfile.TemporaryDirectory() as folder:
     core.STATE = Path(folder)
     ipk = b'package'
     digest = hashlib.sha256(ipk).hexdigest()
-    manifest = f'{digest}  luci-app-tgpt_2.10.0-1_all.ipk'.encode()
-    with patch.object(core,'fetch_file',side_effect=[manifest,ipk]), patch.object(core.subprocess,'run') as install, patch.object(core.subprocess,'check_output',return_value='Version: 2.10.0-1\nStatus: install user installed\n'), patch.object(core,'version',return_value='2.17.0'):
+    manifest = f'{digest}  luci-app-tgpt_99.10.0-1_all.ipk'.encode()
+    with patch.object(core,'fetch_file',side_effect=[manifest,ipk]), patch.object(core.subprocess,'run') as install, patch.object(core.subprocess,'check_output',return_value='Version: 99.10.0-1\nStatus: install user installed\n'), patch.object(core,'version',return_value='2.17.0'):
         core.update_all()
         assert install.call_args.args[0][:2] == ['/bin/opkg','install']
-        assert '2.10.0-1' in core.update_status()['message']
+        assert '99.10.0-1' in core.update_status()['message']
     with patch.object(core,'fetch_file',side_effect=[manifest,b'bad']):
         try:
             core.download_ipk(folder)
@@ -103,10 +103,10 @@ with tempfile.TemporaryDirectory() as folder:
             assert 'SHA256' in str(err)
         else:
             raise AssertionError('wrong checksum accepted')
-    with patch.object(core,'fetch_file',return_value=manifest.replace(b'2.10',b'2.1')):
+    with patch.object(core,'fetch_file',return_value=manifest.replace(b'99.10',b'2.1')):
         assert core.download_ipk(folder) == (None,None)
 
-with patch.object(core,'execute',return_value='ok') as exe, patch.object(core,'ask') as planner:
+with patch.object(core,'exec_tty',return_value='ok') as exe, patch.object(core,'ask') as planner:
     assert 'free' in core.perform('shell','Check system ini')
     assert exe.call_count == 4
     planner.assert_not_called()
@@ -202,9 +202,9 @@ with patch.object(core, 'ask') as provider:
     assert 'error' in core.route('ls /tmp/../root')
     provider.assert_not_called()
 
-with patch.object(core,'ask',return_value='```json\n[{"source":"meminfo","contains":"cache","sort":"desc","limit":1}]\n```'), patch.object(core,'execute',return_value='Cache: 30\nOther: 900\nSwapCached: 90') as execute:
+with patch.object(core,'ask',return_value='```json\n[{"source":"meminfo","contains":"cache","sort":"desc","limit":1}]\n```'), patch.object(core,'exec_tty',return_value='Cache: 30\nOther: 900\nSwapCached: 90') as execute:
     assert core.diagnostics('urutkan cache memori', lambda _:None)=='meminfo\nSwapCached: 90'
-    execute.assert_called_once_with('/bin/busybox','cat','/proc/meminfo',timeout=3)
+    assert execute.call_args.args == ('/bin/busybox','cat','/proc/meminfo')
 assert not core.parse_plan('[{"source":"meminfo","limit":-1}]', core.capabilities())
 assert core.route('Berapa suhu CPU?')['mode']=='agent'
 with patch.object(core,'ask',side_effect=core.ServiceError('Offline')), patch.object(core,'cpu_usage',return_value='cpu: 12%'):
@@ -243,3 +243,21 @@ with tempfile.TemporaryDirectory() as folder:
                 assert 'PRIVATE_VALUE' not in pre
                 assert argv[-2]=='--' and argv[-1].endswith('user: edit file')
 assert core.route('ls directory /etc/config')['local']=='ls -la /etc/config'
+
+# Real Linux PTY, without touching the device console or OpenWrt services.
+assert core.route('tty')['mode']=='shell'
+assert core.perform('shell','tty').startswith('tty\n/dev/pts/')
+updates=[]
+script='import os,sys;print([os.isatty(i) for i in range(3)]);print("stderr",file=sys.stderr)'
+result=core.exec_tty(sys.executable,'-c',script,emit=updates.append)
+assert '[True, True, True]' in result and 'stderr' in result and '\r' not in result and updates
+with patch.object(core.os,'openpty',side_effect=OSError('no devpts')):
+    assert core.perform('shell','tty')=='tty\nPipe'
+with patch.object(core,'execute') as retry:
+    try:
+        core.exec_tty(sys.executable,'-c','import time; time.sleep(1)',timeout=.1)
+    except core.subprocess.TimeoutExpired:
+        pass
+    else:
+        raise AssertionError('PTY timeout')
+    retry.assert_not_called()

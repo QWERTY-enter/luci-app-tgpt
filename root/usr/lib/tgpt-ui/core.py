@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import errno
 import fcntl
 import secrets
 import select
@@ -40,6 +41,64 @@ def execute(binary, *args, timeout=5):
         return subprocess.run([binary, *args], cwd=home, stdin=subprocess.DEVNULL,
                               env={'HOME':home, 'PATH':'/usr/bin:/bin', 'NO_COLOR':'1'},
                               capture_output=True, text=True, timeout=timeout, check=True).stdout.strip()
+
+
+def exec_tty(*argv, timeout=15, emit=None, publish=None):
+    """Give a validated local command a private Linux PTY, never the router console."""
+    try:
+        master, slave = os.openpty()
+    except (AttributeError, OSError):
+        # Only fall back before starting the command. Never replay side effects.
+        if publish:
+            publish('PTY tidak tersedia · menggunakan pipe')
+        return execute(*argv, timeout=timeout)
+
+    proc = None
+    output = bytearray()
+    try:
+        if publish:
+            publish('TTY · ' + os.ttyname(slave))
+        env = {'PATH':'/usr/sbin:/usr/bin:/sbin:/bin', 'TERM':'dumb', 'NO_COLOR':'1',
+               'COLUMNS':'100', 'LINES':'30', 'HOME':'/'}
+        proc = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave,
+                                start_new_session=True, env=env, cwd='/')
+        os.close(slave)
+        slave = None
+        deadline = time.monotonic()+timeout
+        while True:
+            remaining = deadline-time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if not select.select([master], [], [], min(remaining, .2))[0]:
+                if proc.poll() is not None:
+                    break
+                continue
+            try:
+                chunk = os.read(master, 4096)
+            except OSError as err:
+                if err.errno == errno.EIO:  # Linux PTY EOF after slave closes
+                    break
+                raise
+            if not chunk:
+                break
+            if len(output) < 64000:
+                output.extend(chunk[:64000-len(output)])
+                text = re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', output.decode(errors='replace'))
+                text = text.replace('\r\n', '\n').replace('\r', '\n')
+                if len(text)>16000 or len(output)==64000:
+                    text = text[:16000] + '\n… output dipotong'
+                if emit:
+                    emit(text)
+        if proc.wait(timeout=max(.1, deadline-time.monotonic())):
+            raise subprocess.CalledProcessError(proc.returncode, argv)
+        return text.rstrip() if output else ''
+    finally:
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 def version(binary):
@@ -94,7 +153,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.9.2-1'
+APP_VERSION = '2.10.0-1'
 
 
 def fetch_file(name, limit):
@@ -380,7 +439,7 @@ def diagnostics(text, publish):
         key = step['source']
         publish('Memeriksa: ' + key)
         try:
-            output = cpu_usage() if key=='cpu_usage' else execute(*sources[key], timeout=3)
+            output = cpu_usage() if key=='cpu_usage' else exec_tty(*sources[key], timeout=3, publish=publish)
             if key.startswith('thermal_zone'):
                 output = f'{int(output)/1000:.1f} °C'
             pattern = step.get('contains','').casefold()
@@ -439,6 +498,8 @@ def resolve(mode, text):
         return text.strip(), None
     if mode == 'shell' and re.fullmatch(r'(?:cek|check|periksa) (?:sistem|system|router)(?: ini)?', name):
         return 'cek sistem', None
+    if mode == 'shell' and name == 'tty':
+        return name, (sys.executable, '-c', "import os; print(os.ttyname(0) if os.isatty(0) else 'Pipe')")
     if mode == 'shell' and name in DIAGNOSTICS:
         return name, DIAGNOSTICS[name]
     if mode == 'system':
@@ -462,7 +523,7 @@ def perform(mode, text):
         os.sync()
         CACHE.write_text('3\n')
         return 'Permintaan pelepasan cache RAM diterima kernel. File dan konfigurasi tidak dihapus.'
-    output = execute(*argv, timeout=15)
+    output = exec_tty(*argv, timeout=15)
     return name + '\n' + (output or 'Berhasil dijalankan.')
 
 
@@ -732,8 +793,8 @@ def consume(channel):
                 job['text'] = diagnostics(name, publish)
             elif argv:
                 publish('Menjalankan: ' + name)
-                stream(argv, emit, lambda: False)
-                job['text'] = name + '\n' + (job['text'] or 'Berhasil dijalankan.')
+                output = exec_tty(*argv, emit=emit, publish=publish)
+                job['text'] = name + '\n' + (output or 'Berhasil dijalankan.')
             else:
                 publish('Menjalankan: ' + name)
                 job['text'] = perform(job['mode'], text)

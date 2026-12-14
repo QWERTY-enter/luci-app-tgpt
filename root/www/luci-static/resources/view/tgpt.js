@@ -307,7 +307,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 },{passive:true});
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
-                if(!history.length) log.innerHTML='<center><b>✳</b><h2>Apa yang ingin kamu lakukan?</h2><button>List directory tmp</button> <button>Cek sistem</button> <button>Install DNS adblock</button> <button>Jelaskan DNS</button></center>';
+                if(!history.length) log.innerHTML='<center><b>✳</b><h2>Apa yang ingin kamu lakukan?</h2><button>List directory tmp</button> <button>Cek sistem</button> <button>tty</button> <button>Install DNS adblock</button> <button>Jelaskan DNS</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>{
                     const node=E('div',{class:m.role});
