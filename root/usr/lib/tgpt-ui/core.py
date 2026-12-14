@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.5.1-1'
+APP_VERSION = '2.6.0-1'
 
 
 def fetch_file(name, limit):
