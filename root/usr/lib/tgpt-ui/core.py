@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.5.0-1'
+APP_VERSION = '2.5.1-1'
 
 
 def fetch_file(name, limit):
@@ -183,20 +183,67 @@ def launch_update():
             raise
 
 
-def ai_args(text, history):
+ERROR_PREFIX = re.compile(r'^(?:error(?:\s*:| making request)|429\b|rate limit exceeded|too many requests|failed to (?:connect|fetch|send)|5\d\d\b)', re.I)
+PROVIDERS = ('fx', 'isou', 'opencode')
+
+
+class ServiceError(Exception):
+    pass
+
+
+def ai_args(text, history, provider):
     if not text.strip() or len(text) > 4000:
         raise ValueError('Prompt tidak valid')
     context = '\n'.join(m['role'] + ': ' + m['content'] for m in history[-8:])
     prompt = context[-12000:] + '\nuser: ' + text if context else 'user: ' + text
-    provider = random.choice(['fx', 'isou', 'opencode'])
     return [CORE, '--provider', provider, '--quiet', '--', prompt]
 
 
-def ask(text, history):
-    answer = execute(*ai_args(text, history), timeout=22)
-    if not answer or re.search(r'^(error|429|rate limit)', answer, re.I):
-        raise ValueError('Layanan sedang tidak tersedia. Coba lagi nanti.')
-    return answer[:16000]
+def failure_reason(message):
+    if re.search(r'\b429\b|rate limit|too many requests|quota exceeded', message, re.I):
+        raise ServiceError('Batas layanan tercapai. Tunggu sebelum mencoba lagi.')
+    if re.search(r'x509|certificate|tls handshake', message, re.I):
+        raise ServiceError('TLS gagal. Periksa waktu router dan sertifikat CA.')
+    if re.search(r'no such host|lookup |dns|network is unreachable', message, re.I):
+        return 'Periksa koneksi WAN dan DNS router.'
+    if re.search(r'timeout|timed out|deadline exceeded', message, re.I):
+        return 'Provider tidak merespons tepat waktu.'
+    return 'Provider gagal memberikan jawaban.'
+
+
+def ask(text, history, publish=lambda step: None, emit=lambda output: None, cancelled=lambda: False):
+    # Keep retries within the job lease. Never replay a partially answered request.
+    deadline = time.monotonic() + 65
+    for index, provider in enumerate(random.sample(PROVIDERS, len(PROVIDERS))):
+        if cancelled():
+            raise InterruptedError()
+        publish('Menghubungi AI · %d/%d' % (index+1, len(PROVIDERS)))
+        answer = ''
+
+        def receive(value):
+            nonlocal answer
+            answer = value.strip()
+            if answer and not ERROR_PREFIX.match(answer):
+                emit(value)
+
+        try:
+            stream(ai_args(text, history, provider), receive, cancelled, deadline)
+            if not answer:
+                raise ConnectionError('empty')
+            if ERROR_PREFIX.match(answer):
+                raise ConnectionError(answer)
+            return answer
+        except (TimeoutError, subprocess.TimeoutExpired, ConnectionError) as err:
+            if answer and not ERROR_PREFIX.match(answer):
+                raise ServiceError('Respons terputus. Hasil sebagian dipertahankan.') from err
+            reason = failure_reason(str(err) + ' ' + answer)
+            if index+1 == len(PROVIDERS) or time.monotonic()+4 >= deadline:
+                raise ServiceError(reason + ' Coba lagi nanti.') from err
+            publish(reason + ' Mencoba layanan lain…')
+            for _ in range(5 * (index+1)):
+                if cancelled():
+                    raise InterruptedError()
+                time.sleep(.2)
 
 
 # Native -s prompts on a TTY and -y executes arbitrary provider output.
@@ -231,7 +278,7 @@ def diagnostics(text, publish):
         instruction = ('Choose relevant read-only router diagnostics for this request. '
                        'Return ONLY a JSON array of exact names from ' + json.dumps(list(DIAGNOSTICS)) +
                        '. Use [] if unsupported. For overall health include uptime, free, df -h, uname -a. Request: ')
-        raw = ask(instruction + text[:3500], [])
+        raw = ask(instruction + text[:3500], [], publish)
         try:
             plan = json.loads(raw.removeprefix('```json').removesuffix('```').strip())
         except ValueError:
@@ -321,34 +368,45 @@ def progress(action, data, privileged):
     return job
 
 
-def stream(argv, emit, cancelled):
+def stream(argv, emit, cancelled, ai_deadline=None):
     with tempfile.TemporaryDirectory() as home:
         proc = subprocess.Popen(argv, cwd=home, env={'HOME':home, 'PATH':'/usr/bin:/bin', 'NO_COLOR':'1'},
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic()+60
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = min(ai_deadline, time.monotonic()+18) if ai_deadline else time.monotonic()+60
+        pipes = [proc.stdout, proc.stderr]
+        errors = bytearray()
         raw = bytearray()
         try:
-            while True:
+            while pipes:
                 if cancelled():
                     raise InterruptedError()
                 if time.monotonic() > deadline:
-                    raise TimeoutError()
-                if not select.select([proc.stdout], [], [], .2)[0]:
+                    raise TimeoutError('timeout ' + errors.decode(errors='ignore'))
+                ready = select.select(pipes, [], [], .2)[0]
+                if not ready:
                     continue
-                chunk = os.read(proc.stdout.fileno(), 4096)
+                pipe = ready[0]
+                chunk = os.read(pipe.fileno(), 4096)
                 if not chunk:
-                    break
+                    pipes.remove(pipe)
+                    continue
+                if pipe is proc.stderr:
+                    errors.extend(chunk[:4096-len(errors)])
+                    continue
+                if ai_deadline and chunk.strip():
+                    deadline = min(ai_deadline, time.monotonic()+22)
                 raw.extend(chunk)
                 if len(raw) > 64000:
                     raise ValueError()
                 emit(re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]', '', raw.decode(errors='ignore'))[:16000])
-            if proc.wait(timeout=2):
-                raise ValueError()
+            if proc.wait(timeout=2) or (ai_deadline and not raw.strip()):
+                raise ConnectionError(errors.decode(errors='ignore'))
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
             proc.stdout.close()
+            proc.stderr.close()
 
 
 def consume(channel):
@@ -373,7 +431,7 @@ def consume(channel):
 
     def emit(text):
         job['text'] = text
-        if len(job['steps']) == 2:
+        if job['steps'][-1] != 'Menerima output':
             publish('Menerima output')
         elif time.monotonic()-last_write > .2:
             publish()
@@ -384,12 +442,7 @@ def consume(channel):
     try:
         text = request['text']
         if job['mode'] == 'ai':
-            publish('Menunggu respons TGPT')
-            if cancelled():
-                raise InterruptedError()
-            stream(ai_args(text, request['history']), emit, cancelled)
-            if not job['text'].strip() or re.match(r'^(error|429|rate limit)', job['text'], re.I):
-                raise ValueError()
+            job['text'] = ask(text, request['history'], publish, emit, cancelled)
         else:
             name, argv = resolve(job['mode'], text)
             if job['mode'] == 'agent' or name == 'cek sistem':
@@ -404,9 +457,18 @@ def consume(channel):
         step = 'Selesai'
     except InterruptedError:
         step = 'Dihentikan'
-    except Exception:
+    except Exception as err:
         step = 'Gagal'
-        job['error'] = 'Permintaan gagal atau melewati batas waktu.'
+        if isinstance(err, ServiceError):
+            job['error'] = str(err)
+        elif isinstance(err, FileNotFoundError):
+            job['error'] = 'Program tidak ditemukan. Periksa core TGPT atau utilitas lokal.'
+        elif isinstance(err, PermissionError):
+            job['error'] = 'Akses ditolak. Periksa izin eksekusi pada router.'
+        elif isinstance(err, (TimeoutError, subprocess.TimeoutExpired)):
+            job['error'] = 'Tugas lokal terlalu lama. Periksa status sebelum mengulang.'
+        else:
+            job['error'] = 'Tugas gagal. Periksa layanan dan log router.'
     job.update(active=False, at=time.time())
     publish(step)
 

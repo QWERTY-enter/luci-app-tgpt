@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.5.0-1
+# luci-app-tgpt 2.5.1-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.5.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.5.1-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -31,3 +31,5 @@ Worker procd membaca stdout `tgpt --quiet` atau diagnostik lokal secara bertahap
 Switch **Selalu setujui di sesi ini** di bawah input Chat Sistem dan Otomasi lokal melewati popup setelah persetujuan awal. Berlaku per halaman dan mode hingga reload, tanpa mengubah ACL atau daftar perintah. Chat Shell sudah langsung menjalankan diagnostik.
 
 **Agen** (Chat dan Otomasi): pertanyaan bebas dikirim ke provider publik untuk memilih satu atau beberapa diagnostik. Hasil pemeriksaan tidak dikirim kembali. Hanya daftar JSON berisi nama diagnostik yang valid diterima. Untuk pemeriksaan lokal tanpa provider, gunakan Shell → `Check system ini` atau `Cek sistem` (uptime, memori, disk, kernel).
+
+Pemulihan AI/Agen: sebelum ada jawaban, kegagalan sementara dapat mengirim prompt yang sama ke maksimal tiga provider publik berbeda (jeda 1 dan 2 detik). Batas tunggu awal 18 detik, jeda output 22 detik dan anggaran streaming 65 detik. Jika terdeteksi pembatasan layanan atau respons parsial, tidak ada pengiriman ulang otomatis. Tindakan lokal tidak diulang. Gangguan polling Chat dicoba ulang tanpa mengirim ulang tugas.

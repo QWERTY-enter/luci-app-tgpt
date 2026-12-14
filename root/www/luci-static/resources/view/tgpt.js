@@ -223,12 +223,21 @@ p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-widt
                     log.append(E('p',{class:'user'},[document.createTextNode(text)]),target);
                     log.scrollTop=log.scrollHeight;
                     const deadline=Date.now()+100000;
+                    let failures=0;
                     while(true){
                         showJob(job,target,false);
                         if(!job.active) break;
                         if(Date.now()>deadline) throw Error('Worker tidak merespons.');
                         await new Promise(done=>setTimeout(done,650));
-                        job=await call('progress',{id:job.id});
+                        try {
+                            job=await call('progress',{id:job.id});
+                            if(failures) q('output').textContent='';
+                            failures=0;
+                        } catch(err){
+                            if(++failures>3) throw err;
+                            q('output').textContent=`Menghubungkan kembali ke LuCI · ${failures}/3`;
+                            await new Promise(done=>setTimeout(done,500*failures));
+                        }
                     }
                     history.push({role:'user',content:text},{role:'assistant',content:job.text||target.textContent});
                 });

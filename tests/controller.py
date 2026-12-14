@@ -118,3 +118,29 @@ with patch.object(core,'execute',return_value='ok') as exe, patch.object(core,'a
     planner.return_value='["free","date; echo x"]'
     core.perform('agent','tes')
     exe.assert_not_called()
+
+# A retry must select a different provider and never repeat local operations.
+with patch.object(core.time, 'sleep', return_value=None):
+    def respond(argv, emit, cancelled, deadline):
+        emit('berhasil')
+    def fallback(argv, emit, cancelled, deadline):
+        if attempts.call_count == 1:
+            raise TimeoutError('timeout')
+        respond(argv, emit, cancelled, deadline)
+    with patch.object(core,'stream',side_effect=fallback) as attempts:
+        assert core.ask('tes', []) == 'berhasil'
+        assert attempts.call_count == 2
+        assert len({c.args[0][2] for c in attempts.call_args_list}) == 2
+    def partial(argv, emit, cancelled, deadline):
+        emit('sebagian')
+        raise TimeoutError('timeout')
+    for error, expected, count in [(partial,'sebagian',1),(ConnectionError('HTTP 429'),'Batas',1),
+                                   (ConnectionError('no such host'),'DNS',3)]:
+        with patch.object(core,'stream',side_effect=error) as attempts:
+            try:
+                core.ask('tes', [])
+            except core.ServiceError as err:
+                assert expected in str(err)
+            else:
+                raise AssertionError('expected service error')
+            assert attempts.call_count == count
