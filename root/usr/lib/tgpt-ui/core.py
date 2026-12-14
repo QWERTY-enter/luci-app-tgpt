@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.8.1-1'
+APP_VERSION = '2.9.0-1'
 
 
 def fetch_file(name, limit):
@@ -270,30 +270,109 @@ ALIASES = {
 CHECKUP = ('uptime', 'free', 'df -h', 'uname -a')
 
 
+def capabilities():
+    # Discover kernel counters on this device. Never accept provider-supplied paths.
+    sources = dict(DIAGNOSTICS)
+    for metric in ('meminfo', 'loadavg', 'vmstat', 'pressure/cpu', 'pressure/memory', 'pressure/io'):
+        path = Path('/proc') / metric
+        if path.is_file():
+            sources[metric] = ('/bin/busybox', 'cat', str(path))
+    for path in sorted(Path('/sys/class/thermal').glob('thermal_zone[0-9]*/temp'))[:12]:
+        if path.is_file():
+            sources[path.parent.name] = ('/bin/busybox', 'cat', str(path))
+    if Path('/proc/stat').is_file():
+        sources['cpu_usage'] = None
+    return sources
+
+
+def cpu_usage():
+    def snapshot():
+        with open('/proc/stat') as f:
+            return {row[0]:list(map(int,row[1:9])) for row in map(str.split,f) if row and row[0].startswith('cpu')}
+    before = snapshot()
+    time.sleep(.4)
+    lines = []
+    for cpu, values in snapshot().items():
+        if cpu in before:
+            delta = [b-a for a,b in zip(before[cpu], values)]
+            total = sum(delta)
+            if total > 0:
+                lines.append(f'{cpu}: {100*(total-sum(delta[3:5]))/total:.1f}%')
+    return '\n'.join(lines) or 'Sampel CPU belum tersedia.'
+
+
+def parse_plan(raw, sources):
+    # Parse fenced or plain JSON, including the legacy list of strings.
+    match = re.search(r'```(?:json)?\s*(.*?)```', raw, re.S | re.I)
+    try:
+        plan = json.loads(match[1] if match else raw)
+    except ValueError:
+        return []
+    if not isinstance(plan, list) or not 1 <= len(plan) <= 6:
+        return []
+    steps = []
+    for item in plan:
+        step = {'source':item} if isinstance(item, str) else item
+        if not isinstance(step, dict) or set(step)-{'source','contains','sort','limit'}:
+            return []
+        key, pattern, limit = step.get('source'), step.get('contains',''), step.get('limit',50)
+        if (not isinstance(key,str) or key not in sources or type(limit) is not int or not 1 <= limit <= 100
+                or not isinstance(pattern,str) or len(pattern)>64 or step.get('sort') not in (None,'asc','desc')):
+            return []
+        if step not in steps:
+            steps.append(step)
+    return steps
+
+
+def local_plan(text, sources):
+    rules = [('suhu|temperatur|thermal', [k for k in sources if k.startswith('thermal_zone')]),
+             (r'\bcpu\b|prosesor', ['cpu_usage','loadavg']),
+             (r'\bram\b|memori|memory', ['free','meminfo']),
+             ('disk|penyimpanan|storage', ['df -h']),
+             ('lambat|lemot|kinerja|performa', ['cpu_usage','loadavg','free','df -h'])]
+    names = [key for pattern,keys in rules if re.search(pattern,text,re.I) for key in keys if key in sources]
+    return [{'source':key} for key in list(dict.fromkeys(names))[:6]]
+
+
 def diagnostics(text, publish):
+    sources = capabilities()
     if text == 'cek sistem':
-        plan = CHECKUP
+        plan = [{'source':key} for key in CHECKUP]
     else:
-        publish('AI memilih pemeriksaan')
-        instruction = ('Choose relevant read-only router diagnostics for this request. '
-                       'Return ONLY a JSON array of exact names from ' + json.dumps(list(DIAGNOSTICS)) +
-                       '. Use [] if unsupported. For overall health include uptime, free, df -h, uname -a. Request: ')
-        raw = ask(instruction + text[:3500], [], publish)
+        publish('Menyusun pemeriksaan sesuai perangkat')
+        instruction = ('Plan read-only OpenWrt diagnostics. Return only a JSON array of 1-6 objects. '
+                       'Example: [{"source":"meminfo","contains":"Cached","limit":4}]. '
+                       'Optional contains is a literal substring, sort asc/desc by first number, limit 1-100. '
+                       'For temperature use thermal_zone sources. Choose source IDs only from '
+                       + json.dumps(list(sources)) + '. If unsupported return []. Request: ')
         try:
-            plan = json.loads(raw.removeprefix('```json').removesuffix('```').strip())
-        except ValueError:
-            plan = None
-        if not (isinstance(plan, list) and 0 < len(plan) <= len(DIAGNOSTICS)
-                and all(isinstance(key, str) and key in DIAGNOSTICS for key in plan)):
-            return 'Tidak ada diagnostik yang sesuai. Tidak ada perintah yang dijalankan.'
+            plan = parse_plan(ask(instruction + text[:3400], [], publish), sources)
+        except (ServiceError, OSError, subprocess.SubprocessError):
+            plan = []
+        if not plan:
+            publish('Mencocokkan metrik lokal')
+            plan = local_plan(text, sources)
+        if not plan:
+            return 'Tidak ada metrik yang cocok. Tersedia di perangkat ini: ' + ', '.join(sources)
     results = []
-    for key in dict.fromkeys(plan):
-        publish('Menjalankan: ' + key)
+    for step in plan:
+        key = step['source']
+        publish('Memeriksa: ' + key)
         try:
-            output = execute(*DIAGNOSTICS[key])
-        except (OSError, subprocess.SubprocessError):
-            output = 'Pemeriksaan gagal.'
-        results.append(key + '\n' + output[:2800])
+            output = cpu_usage() if key=='cpu_usage' else execute(*sources[key], timeout=3)
+            if key.startswith('thermal_zone'):
+                output = f'{int(output)/1000:.1f} °C'
+            pattern = step.get('contains','').casefold()
+            rows = [line for line in output.splitlines() if pattern in line.casefold()]
+            if step.get('sort'):
+                def numeric(line):
+                    match = re.search(r'(?<![a-zA-Z0-9])\d+(?:\.\d+)?', line)
+                    return float(match[0]) if match else 0
+                rows.sort(key=numeric, reverse=step['sort']=='desc')
+            output = '\n'.join(rows[:step.get('limit',50)]) or 'Tidak ada baris yang sesuai.'
+        except (OSError, subprocess.SubprocessError, ValueError):
+            output = 'Metrik tidak dapat dibaca.'
+        results.append(key + '\n' + output[:2500])
     return '\n\n'.join(results)
 
 
@@ -417,8 +496,8 @@ def route(text, schedule=False, previous=''):
         if schedule:
             return dict(error='Cari dan konfirmasi pemasangan paket melalui Chat.')
         return dict(mode='agent')
-    if re.search(r'\b(cek|check|periksa|diagnosis|diagnosa|analisis|kenapa)\b', text, re.I) and re.search(
-            r'\b(router|sistem|system|memori|ram|disk|kernel|cpu|storage|penyimpanan)\b', text, re.I):
+    if re.search(r'\b(cek|check|periksa|diagnosis|diagnosa|analisis|kenapa|berapa|tampilkan|urutkan|pantau|lihat|ukur|bagaimana)\b', text, re.I) and re.search(
+            r'\b(router|sistem|system|memori|memory|ram|disk|kernel|cpu|storage|penyimpanan|suhu|temperatur|prosesor|loadavg|meminfo|vmstat)\b', text, re.I):
         return dict(mode='agent')
     return dict(mode='ai')
 

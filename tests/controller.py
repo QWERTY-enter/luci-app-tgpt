@@ -201,3 +201,11 @@ with patch.object(core, 'ask') as provider:
     assert 'error' in core.route('ls -la /tmp; date')
     assert 'error' in core.route('ls /tmp/../root')
     provider.assert_not_called()
+
+with patch.object(core,'ask',return_value='```json\n[{"source":"meminfo","contains":"cache","sort":"desc","limit":1}]\n```'), patch.object(core,'execute',return_value='Cache: 30\nOther: 900\nSwapCached: 90') as execute:
+    assert core.diagnostics('urutkan cache memori', lambda _:None)=='meminfo\nSwapCached: 90'
+    execute.assert_called_once_with('/bin/busybox','cat','/proc/meminfo',timeout=3)
+assert not core.parse_plan('[{"source":"meminfo","limit":-1}]', core.capabilities())
+assert core.route('Berapa suhu CPU?')['mode']=='agent'
+with patch.object(core,'ask',side_effect=core.ServiceError('Offline')), patch.object(core,'cpu_usage',return_value='cpu: 12%'):
+    assert 'cpu: 12%' in core.diagnostics('cek CPU', lambda _:None)
