@@ -31,32 +31,33 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
             raise AssertionError('corrupt update accepted')
     assert core.CORE.read_bytes() == stub
 
-with patch.object(core, 'ask', return_value='uptime') as ask, patch.object(core, 'execute', return_value='ok') as execute:
-    request = dict(text='lama aktif', shell=True)
-    assert core.run('tx', request)['text'] == 'uptime'
-    execute.assert_not_called()
-    request['auto'] = True
-    assert core.run('tx', request)['text'] == 'uptime\n\nok'
-    execute.assert_called_once_with('/bin/busybox', 'uptime')
-    ask.return_value = 'uptime; date'
-    assert 'error' in core.run('tx', request)
-    execute.assert_called_once()
-    request['shell'] = False
-    try:
-        core.run('tx', request)
-    except ValueError:
-        pass
-    else:
-        raise AssertionError('auto without shell')
-
-import runpy
-command = runpy.run_path('root/usr/lib/tgpt-ui/system-actions')['command']
-assert command('hostname', 'router-1') == ['/bin/busybox', 'hostname', 'router-1']
-assert command('cron:enable') == ['/etc/init.d/cron', 'enable']
-assert command('sysntpd:restart') == ['/etc/init.d/sysntpd', 'restart']
-for action, value in [('hostname','-f'), ('hostname','a; date'), ('unknown:restart',''), ('cron:stop','')]:
-    try:
-        command(action, value)
-    except ValueError:
-        continue
-    raise AssertionError(action)
+with tempfile.TemporaryDirectory() as folder, patch.object(core, 'ask') as ask, patch('os.sync') as sync:
+    core.STATE = Path(folder)
+    core.CONFIG = core.STATE/'settings'
+    core.CACHE = core.STATE/'drop_caches'
+    data = dict(mode='system', text='Bersihkan cache system')
+    for action in ('chat','save','now'):
+        try:
+            core.run(action, data)
+        except PermissionError:
+            continue
+        else:
+            raise AssertionError(action)
+    assert core.run('plan', data, True)['name'] == 'bersihkan cache sistem'
+    sync.assert_not_called()
+    core.run('chat', data, True)
+    assert core.CACHE.read_text() == '3\n'
+    c = core.run('save', dict(mode='system',prompt=data['text'],interval=60,enabled=True), True)
+    core.run('now', c, True)
+    assert sync.call_count == 2
+    with patch.object(core, 'execute', return_value='ok') as execute:
+        core.run('chat', dict(mode='shell',text='cek ram'), True)
+        execute.assert_called_once_with('/bin/busybox','free',timeout=15)
+    for text in ('hostname -f','restart cron; date','bersihkan cache sistem && date'):
+        try:
+            core.resolve('system',text)
+        except ValueError:
+            continue
+        else:
+            raise AssertionError(text)
+    ask.assert_not_called()

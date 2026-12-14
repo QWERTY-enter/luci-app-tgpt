@@ -1,23 +1,25 @@
-# luci-app-tgpt 2.1.1-1
+# luci-app-tgpt 2.2.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.1.1-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.2.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
 
 **Services → TGPT → Pengaturan → Perbarui core** mengantrekan pembaruan pada worker procd. Siapkan ruang flash untuk dua binary selama update (sekitar 36 MB total pada amd64 v2.17.0), di luar dependensi. File lama baru diganti setelah verifikasi. Digest GitHub bukan tanda tangan independen.
 
-Chat, teks dan otomasi memilih acak fx, isou atau opencode tanpa kunci pengguna. Prompt dan hingga delapan pesan konteks dikirim ke layanan publik yang bisa berbeda setiap permintaan. Jangan kirim rahasia. Limit dan ketersediaan mengikuti layanan. Gambar/variasi PyPI tidak disertakan. Konfigurasi lama dan API key tidak digunakan; periksa file lama `/root/.tgpt/config` dan `/etc/tgpt-ui.json` saat migrasi. Atur kembali jadwal di Otomasi.
+Chat dan otomasi dalam mode AI memilih acak fx, isou atau opencode tanpa kunci pengguna. Prompt dan hingga delapan pesan konteks dikirim ke layanan publik yang bisa berbeda setiap permintaan. Jangan kirim rahasia. Limit dan ketersediaan mengikuti layanan. Gambar/variasi PyPI tidak disertakan. Konfigurasi lama dan API key tidak digunakan; periksa file lama `/root/.tgpt/config` dan `/etc/tgpt-ui.json` saat migrasi. Atur kembali jadwal di Otomasi.
 
-Tes `python3 -B tests/controller.py` memakai simulasi GitHub dan executable lokal. Screenshot Chromium dengan data contoh. Belum diuji pada OpenWrt atau layanan langsung.
+Tes `python3 -B tests/controller.py` memakai simulasi GitHub dan executable lokal. Belum diuji pada OpenWrt atau layanan langsung.
 
-## Teks → Shell dan Auto
+## Chat dan Otomasi
 
-Kedua switch nonaktif saat membuka halaman. Shell (-s) menampilkan saran perintah. Auto (-y) hanya tersedia bersama Shell dan menjalankan satu diagnostik lokal yang cocok persis: `uptime`, `free`, `df -h`, atau `uname -a`. Ini emulasi terbatas memakai `--whole`, bukan penerusan flag CLI: `-s` asli meminta konfirmasi terminal dan `-y` asli menjalankan keluaran provider tanpa pemeriksaan. Chat dan Otomasi selalu berupa teks.
+Pilih mode sebelum mengetik. AI memakai provider publik. Shell dan Sistem diproses lokal dengan izin `luci-app-tgpt-system`, tanpa mengirim hasil ke provider. Pergantian mode menghapus percakapan. Jadwal lama tetap dalam mode AI.
 
-## Teks → Sistem
+- Shell: `uptime`, `free`, `df -h`, `uname -a`, `cek RAM`, `cek penyimpanan`.
+- Sistem: `bersihkan cache system` atau `bersihkan cache sistem` menjalankan sync dan meminta kernel melepas page cache, dentries, dan inode yang dapat direklamasi. Ini bukan penghapusan file. Linux mengelola cache otomatis; pembersihan rutin bisa memperlambat router dan meningkatkan I/O.
+- Sistem juga menerima `hostname router` (sementara), `restart cron`, `enable cron`, `disable cron`, dan operasi yang sama untuk `sysntpd`.
 
-Izin tulis terpisah `luci-app-tgpt-system` hanya untuk admin tepercaya. Popup merupakan konfirmasi UI, bukan kontrol akses RPC. Mode lokal mematikan Shell/Auto dan kembali nonaktif setelah konfirmasi. Hostname runtime tidak mengubah UCI. Restart Cron/NTP berlaku langsung, enable/disable mengubah autostart. Tidak ada akses shell bebas dari AI atau jadwal.
+Tindakan Sistem di Chat perlu konfirmasi. Jadwal lokal yang diaktifkan dapat segera berjalan dan berulang tanpa konfirmasi. Hanya perintah yang dikenali yang bisa dieksekusi, bukan keluaran bebas AI.

@@ -104,39 +104,76 @@ DIAGNOSTICS = {
 }
 
 
-def manual(data):
-    shell, auto = data.get('shell', False), data.get('auto', False)
-    if type(shell) is not bool or type(auto) is not bool or (auto and not shell):
-        raise ValueError('Mode tidak valid')
-    if not shell:
-        return dict(text=ask(data['text'], []))
-    instruction = 'Respond only with one OpenWrt shell command, without markdown. '
-    if auto:
-        instruction += 'Choose only from: ' + ', '.join(DIAGNOSTICS) + '. If unrelated reply NONE. '
-    command = ask(instruction + data['text'], []).strip()
-    if not auto:
-        return dict(text=command)
-    argv = DIAGNOSTICS.get(command)
-    if not argv:
-        return dict(error='Tidak dijalankan: perintah di luar daftar diagnostik.')
-    return dict(text=command + '\n\n' + execute(*argv))
+CACHE = Path('/proc/sys/vm/drop_caches')
+ALIASES = {
+    'cek ram': 'free', 'cek memori': 'free', 'cek penyimpanan': 'df -h',
+    'lama aktif': 'uptime', 'cek kernel': 'uname -a',
+    'bersihkan cache system': 'bersihkan cache sistem',
+    'hapus cache sistem': 'bersihkan cache sistem',
+    'bersihkan cache': 'bersihkan cache sistem',
+}
 
 
-def run(action, data):
+def resolve(mode, text):
+    name = ' '.join(text.lower().split()).rstrip('.!')
+    name = ALIASES.get(name, name)
+    if mode == 'shell' and name in DIAGNOSTICS:
+        return name, DIAGNOSTICS[name]
+    if mode == 'system':
+        if name == 'bersihkan cache sistem':
+            return name, None
+        if re.fullmatch(r'(restart|enable|disable) (cron|sysntpd)', name):
+            op, service = name.split()
+            return name, ('/etc/init.d/' + service, op)
+        if re.fullmatch(r'hostname [a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', name):
+            return name, ('/bin/busybox', 'hostname', name.split()[1])
+    raise ValueError('Perintah tidak dikenali')
+
+
+def perform(mode, text):
+    name, argv = resolve(mode, text)
+    if argv is None:
+        os.sync()
+        CACHE.write_text('3\n')
+        return 'Permintaan pelepasan cache RAM diterima kernel. File dan konfigurasi tidak dihapus.'
+    output = execute(*argv, timeout=15)
+    return name + '\n' + (output or 'Berhasil dijalankan.')
+
+
+def run_task(c):
+    mode = c['mode'] if 'mode' in c else 'ai'
+    answer = ask(c['prompt'], []) if mode == 'ai' else perform(mode, c['prompt'])
+    save(STATE/'last', dict(at=int(time.time()), text=answer))
+
+
+def run(action, data, privileged=False):
     c = read(CONFIG, dict(prompt='', interval=60, enabled=False))
+    mode = data.get('mode', 'ai')
+    if mode not in ('ai', 'shell', 'system') or (mode != 'ai' and not privileged):
+        raise PermissionError()
+    if action == 'plan':
+        return dict(name=resolve(mode, data['text'])[0])
     if action == 'save':
         c = {k:data[k] for k in ('prompt','interval','enabled')}
         if not (type(c['interval']) is int and 5 <= c['interval'] <= 1440 and
                 type(c['enabled']) is bool and isinstance(c['prompt'], str) and
                 len(c['prompt']) <= 4000 and (not c['enabled'] or c['prompt'].strip())):
             raise ValueError('Periksa prompt dan interval.')
+        c['mode'] = mode
+        if mode != 'ai':
+            c['prompt'] = resolve(mode, c['prompt'])[0]
+        # Finish the explicit run before publishing a new enabled schedule.
+        if data.get('immediate') is True:
+            run_task(c)
         save(CONFIG, c)
-    elif action == 'tx':
-        return manual(data)
     elif action == 'chat':
+        if mode != 'ai':
+            return dict(text=perform(mode, data['text']))
         return dict(text=ask(data['text'], data.get('history', [])))
     elif action == 'now':
-        save(STATE/'last', dict(at=int(time.time()), text=ask(c['prompt'], [])))
+        if mode != c.get('mode', 'ai') or data.get('prompt') != c['prompt']:
+            raise ValueError('Jadwal berubah')
+        run_task(c)
     elif action == 'update':
         save(STATE/'update', dict(pending=True, message='Menunggu pembaruan…'))
     try:
@@ -158,7 +195,7 @@ def worker():
         c = read(CONFIG, {})
         if c.get('enabled') and time.time() - read(STATE/'last', {}).get('at', 0) >= c['interval']*60:
             try:
-                run('now', {})
+                run('now', c, privileged=True)
             except Exception:
                 save(STATE/'last', dict(at=int(time.time()), text='Permintaan gagal.'))
         time.sleep(3)

@@ -3,7 +3,8 @@
 'require fs';
 
 async function call(action, data = {}) {
-    const r = await fs.exec('/usr/lib/tgpt-ui/controller', [action, JSON.stringify(data)]);
+    const local = data.mode && data.mode !== 'ai';
+    const r = await fs.exec(local ? '/usr/lib/tgpt-ui/system-actions' : '/usr/lib/tgpt-ui/controller', [action, JSON.stringify(data)]);
     if (r.code || !r.stdout) throw Error('Controller tidak tersedia');
     const value = JSON.parse(r.stdout);
     if (value.error) throw Error(value.error);
@@ -18,7 +19,21 @@ return view.extend({
         const host = E('div');
         const app = E('div', {id:'tg'});
         host.attachShadow({mode:'open'}).append(app);
-        let history = [], busy = false;
+        let history = [], busy = false, chatMode = 'ai';
+        const modes = `<select id="mode" aria-label="Mode">
+            <option value="ai">AI · Layanan publik</option>
+            <option value="shell">Shell · Diagnostik lokal</option>
+            <option value="system">Sistem · Administrasi lokal</option></select>`;
+        const hints = {
+            ai:'Prompt dikirim ke layanan publik.',
+            shell:'uptime · free · df -h · uname -a',
+            system:'Bersihkan cache sistem · hostname router · restart, enable atau disable untuk cron / sysntpd'
+        };
+        async function approve(mode, text, schedule='') {
+            const {name}=await call('plan',{mode,text});
+            const risk=name==='bersihkan cache sistem' ? 'Melepas cache RAM dapat memperlambat router sementara. Tidak menghapus file.' : 'Jalankan tindakan lokal pada router ini?';
+            return window.confirm([name,risk,schedule].filter(Boolean).join('\n\n'));
+        }
         const q = s => app.querySelector(s);
         function page(i) {
             app.innerHTML = `<style>
@@ -59,9 +74,6 @@ p { white-space:pre-wrap; overflow-wrap:anywhere; color:#163337; background:#eff
 article p { max-width:92%; width:fit-content; border-bottom-left-radius:4px; }
 .user { margin-left:auto; background:#d5f2e8; border-radius:14px 14px 4px 14px; }
 output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-wrap:anywhere; }
-.toggle { cursor:pointer; flex-direction:row-reverse; justify-content:space-between; padding:11px 0; border-bottom:1px solid #e5edeb; font-weight:500; }
-#manual, #admin { margin-top:16px; }
-#manual .go, #apply { width:100%; }
 @container (max-width:560px) {
     nav { width:100%; }
     nav button { flex:1 1 auto; font-size:13px; padding:6px 3px; min-height:36px; }
@@ -74,11 +86,7 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
 @container (max-width:285px) {
     nav { display:grid; grid-template-columns:1fr 1fr; }
 }
-#tg .toggle input{appearance:none;width:38px;height:22px;background:#748e8b;border-radius:16px;border:0;margin:0;padding:3px;cursor:pointer}
-#tg .toggle input:checked{background:#10695d}#tg .toggle input:disabled{opacity:.4}
-#tg .toggle input:before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white;transition:transform .15s}
-#tg .toggle input:checked:before{transform:translateX(16px)}
-</style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Teks','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
+</style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
             function bind(selector, fn) {
@@ -93,12 +101,20 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                 };
             }
             if (!i) {
-                box.innerHTML = `<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article><footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
-                q('small').textContent = 'Layanan publik';
+                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article><footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
+                q('#mode').value=chatMode;
+                q('#mode').onchange=e=>{
+                    if(busy){e.target.value=chatMode;return;}
+                    chatMode=e.target.value;
+                    history=[];
+                    page(0);
+                };
+                q('small').textContent = hints[chatMode];
                 const log = q('article');
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
-                if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
+                if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek RAM</button> <button>uptime</button></center>';
+                else if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>log.append(E('p',{class:m.role},[document.createTextNode(m.content)])));
                 requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);
@@ -107,90 +123,37 @@ output:not(:empty) { display:block; color:#804e13; padding:12px 4px 0; overflow-
                 bind('.go',async()=>{
                     const text=q('textarea').value.trim();
                     if(!text) return;
-                    const reply=await call('chat',{text,history:history.slice(-8)});
+                    if(chatMode==='system' && !await approve(chatMode,text)) return;
+                    const reply=await call('chat',{mode:chatMode,text,history:history.slice(-8)});
                     history.push({role:'user',content:text},{role:'assistant',content:reply.text});
                     page(0);
                 });
             } else if(i===1) {
-                box.innerHTML=`<h2>Teks</h2>
-                    <label class="toggle"><input type="checkbox" role="switch" id="shell">Shell (-s)</label>
-                    <label class="toggle"><input type="checkbox" role="switch" id="auto" disabled>Auto (-y) · terbatas</label>
-                    <label class="toggle"><input type="checkbox" role="switch" id="system">Sistem</label>
-                    <div id="admin" hidden>
-                        <h2>Administrasi lokal</h2>
-                        <select aria-label="Tindakan sistem">
-                            <option value="hostname">Ubah hostname hingga reboot</option>
-                            <option value="cron:restart">Mulai ulang Cron</option>
-                            <option value="cron:enable">Aktifkan Cron saat boot</option>
-                            <option value="cron:disable">Nonaktifkan Cron saat boot</option>
-                            <option value="sysntpd:restart">Mulai ulang sinkronisasi waktu</option>
-                            <option value="sysntpd:enable">Aktifkan sinkronisasi waktu saat boot</option>
-                            <option value="sysntpd:disable">Nonaktifkan sinkronisasi waktu saat boot</option>
-                        </select>
-                        <input id="hostname" maxlength="63" placeholder="Hostname baru">
-                        <button id="apply">Tinjau perubahan</button>
-                    </div>
-                    <div id="manual"><div><small></small></div>
-                    <textarea rows="5" maxlength="3800" placeholder="Prompt tanpa riwayat"></textarea>
-                    <button class="go">Jalankan</button><p hidden></p></div>`;
-                const shell=q('#shell'), auto=q('#auto');
-                const system=q('#system'), choice=q('#admin select'), hostname=q('#hostname');
-                choice.onchange=()=>{hostname.style.display=choice.value==='hostname'?'block':'none';};
-                system.onchange=()=>{
-                    if(system.checked && !window.confirm('Aktifkan mode Sistem?\n\nPerubahan lokal dapat mengganggu jadwal dan sinkronisasi waktu. Pengaturan boot bertahan setelah reboot. Tidak ada perintah AI yang dijalankan dalam mode ini.')) system.checked=false;
-                    shell.checked=auto.checked=false;
-                    shell.disabled=system.checked;
-                    shell.onchange();
-                    q('#admin').hidden=!system.checked;
-                    q('#manual').hidden=system.checked;
-                    q('output').textContent='';
-                };
-                bind('#apply',async()=>{
-                    if(!system.checked) return;
-                    const action=choice.value;
-                    const value=action==='hostname'?hostname.value.trim():'';
-                    if(action==='hostname' && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value)) throw Error('Hostname tidak valid.');
-                    const label=choice.selectedOptions[0].textContent+(value?' → '+value:'');
-                    if(!window.confirm('Terapkan pada router ini?\n\n'+label)){
-                        q('output').textContent='Dibatalkan';
-                        return;
-                    }
-                    system.checked=false;
-                    system.onchange();
-                    const result=await fs.exec('/usr/lib/tgpt-ui/system-actions',[action,value || '-']);
-                    if(result.code || !result.stdout) throw Error('Akses sistem ditolak.');
-                    const status=JSON.parse(result.stdout);
-                    if(!status.ok) throw Error(status.error);
-                    q('output').textContent='Berhasil: '+label;
-                });
-                shell.onchange=auto.onchange=()=>{
-                    auto.disabled=!shell.checked;
-                    if(!shell.checked) auto.checked=false;
-                    q('small').textContent=auto.checked ? 'Eksekusi lokal: uptime, free, df -h, uname -a.' :
-                        shell.checked ? 'Pratinjau saja · perintah tidak dijalankan.' : '';
-                    q('.go').textContent=auto.checked ? 'Jalankan diagnostik' : shell.checked ? 'Buat perintah' : 'Jalankan';
-                    q('p').hidden=true;
-                };
-                bind('.go',async()=>{
-                    const text=q('textarea').value.trim();
-                    if(!text) throw Error('Isi prompt terlebih dahulu.');
-                    q('p').hidden=true;
-                    const reply=await call('tx',{text,shell:shell.checked,auto:auto.checked});
-                    q('p').hidden=false;
-                    q('p').textContent=reply.text;
-                });
-            } else if(i===2) {
-                box.innerHTML=`<h2>Jadwal prompt</h2><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
+                box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
                     <label>Interval (menit)<input type="number" min="5" max="1440"></label>
                     <footer><label><input type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small><p></p>`;
+                const mode=q('#mode');
+                mode.value=c.mode||'ai';
+                q('#hint').textContent=hints[mode.value];
+                mode.onchange=()=>{
+                    q('textarea').value='';
+                    q('#hint').textContent=hints[mode.value];
+                };
                 q('textarea').value=c.prompt;
                 q('[type=number]').value=c.interval;
                 q('[type=checkbox]').checked=c.enabled;
-                q('small').textContent=c.last.at?new Date(c.last.at*1000).toLocaleString():'Hasil terakhir';
+                q('hr + small').textContent=c.last.at?new Date(c.last.at*1000).toLocaleString():'Hasil terakhir';
                 q('p').textContent=c.last.text||'Belum ada hasil';
                 async function save(now){
-                    c=await call('save',{prompt:q('textarea').value,interval:Number(q('[type=number]').value),enabled:q('[type=checkbox]').checked});
-                    if(now) c=await call('now');
+                    const data={mode:mode.value,prompt:q('textarea').value.trim(),interval:Number(q('[type=number]').value),enabled:q('[type=checkbox]').checked};
+                    if(data.mode!=='ai' && (now || data.enabled)){
+                        const timing=(now?'Jalankan sekarang. ':'')+(data.enabled?`Jadwal aktif setiap ${data.interval} menit tanpa konfirmasi berikutnya. Eksekusi pertama bisa langsung berjalan.`:'');
+                        if(!await approve(data.mode,data.prompt,timing)){
+                            q('output').textContent='Dibatalkan';
+                            return;
+                        }
+                    }
+                    c=await call('save',{...data,immediate:now});
                     page(i);
                 }
                 bind('.go',()=>save(false));
