@@ -105,3 +105,16 @@ with tempfile.TemporaryDirectory() as folder:
             raise AssertionError('wrong checksum accepted')
     with patch.object(core,'fetch_file',return_value=manifest.replace(b'2.10',b'2.1')):
         assert core.download_ipk(folder) == (None,None)
+
+with patch.object(core,'execute',return_value='ok') as exe, patch.object(core,'ask') as planner:
+    assert 'free' in core.perform('shell','Check system ini')
+    assert exe.call_count == 4
+    planner.assert_not_called()
+    exe.reset_mock()
+    planner.return_value='["free","df -h"]'
+    assert 'df -h' in core.perform('agent','Apakah RAM dan disk penuh?')
+    assert exe.call_count == 2
+    exe.reset_mock()
+    planner.return_value='["free","date; echo x"]'
+    core.perform('agent','tes')
+    exe.assert_not_called()

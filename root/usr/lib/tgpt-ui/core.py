@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.4.1-1'
+APP_VERSION = '2.5.0-1'
 
 
 def fetch_file(name, limit):
@@ -202,6 +202,7 @@ def ask(text, history):
 # Native -s prompts on a TTY and -y executes arbitrary provider output.
 # Use non-interactive generation and dispatch only fixed local diagnostics.
 DIAGNOSTICS = {
+    'date': ('/bin/busybox', 'date'),
     'uptime': ('/bin/busybox', 'uptime'),
     'free': ('/bin/busybox', 'free'),
     'df -h': ('/bin/busybox', 'df', '-h'),
@@ -219,9 +220,45 @@ ALIASES = {
 }
 
 
+CHECKUP = ('uptime', 'free', 'df -h', 'uname -a')
+
+
+def diagnostics(text, publish):
+    if text == 'cek sistem':
+        plan = CHECKUP
+    else:
+        publish('AI memilih pemeriksaan')
+        instruction = ('Choose relevant read-only router diagnostics for this request. '
+                       'Return ONLY a JSON array of exact names from ' + json.dumps(list(DIAGNOSTICS)) +
+                       '. Use [] if unsupported. For overall health include uptime, free, df -h, uname -a. Request: ')
+        raw = ask(instruction + text[:3500], [])
+        try:
+            plan = json.loads(raw.removeprefix('```json').removesuffix('```').strip())
+        except ValueError:
+            plan = None
+        if not (isinstance(plan, list) and 0 < len(plan) <= len(DIAGNOSTICS)
+                and all(isinstance(key, str) and key in DIAGNOSTICS for key in plan)):
+            return 'Tidak ada diagnostik yang sesuai. Tidak ada perintah yang dijalankan.'
+    results = []
+    for key in dict.fromkeys(plan):
+        publish('Menjalankan: ' + key)
+        try:
+            output = execute(*DIAGNOSTICS[key])
+        except (OSError, subprocess.SubprocessError):
+            output = 'Pemeriksaan gagal.'
+        results.append(key + '\n' + output[:2800])
+    return '\n\n'.join(results)
+
+
 def resolve(mode, text):
     name = ' '.join(text.lower().split()).rstrip('.!')
     name = ALIASES.get(name, name)
+    if mode == 'agent':
+        if not text.strip():
+            raise ValueError('Isi pertanyaan terlebih dahulu.')
+        return text.strip(), None
+    if mode == 'shell' and re.fullmatch(r'(?:cek|check|periksa) (?:sistem|system|router)(?: ini)?', name):
+        return 'cek sistem', None
     if mode == 'shell' and name in DIAGNOSTICS:
         return name, DIAGNOSTICS[name]
     if mode == 'system':
@@ -239,7 +276,9 @@ def resolve(mode, text):
 
 def perform(mode, text):
     name, argv = resolve(mode, text)
-    if argv is None:
+    if mode == 'agent' or name == 'cek sistem':
+        return diagnostics(name, lambda step: None)
+    if mode == 'system' and argv is None:
         os.sync()
         CACHE.write_text('3\n')
         return 'Permintaan pelepasan cache RAM diterima kernel. File dan konfigurasi tidak dihapus.'
@@ -353,11 +392,14 @@ def consume(channel):
                 raise ValueError()
         else:
             name, argv = resolve(job['mode'], text)
-            publish('Menjalankan: ' + name)
-            if argv:
+            if job['mode'] == 'agent' or name == 'cek sistem':
+                job['text'] = diagnostics(name, publish)
+            elif argv:
+                publish('Menjalankan: ' + name)
                 stream(argv, emit, lambda: False)
                 job['text'] = name + '\n' + (job['text'] or 'Berhasil dijalankan.')
             else:
+                publish('Menjalankan: ' + name)
                 job['text'] = perform(job['mode'], text)
         step = 'Selesai'
     except InterruptedError:
@@ -378,7 +420,7 @@ def run_task(c):
 def run(action, data, privileged=False):
     c = read(CONFIG, dict(prompt='', interval=60, enabled=False))
     mode = data.get('mode', 'ai')
-    if mode not in ('ai', 'shell', 'system') or (mode != 'ai' and not privileged):
+    if mode not in ('ai', 'shell', 'system', 'agent') or (mode != 'ai' and not privileged):
         raise PermissionError()
     if action in ('progress', 'stop'):
         return progress(action, data, privileged)

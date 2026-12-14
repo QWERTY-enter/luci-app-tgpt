@@ -22,11 +22,13 @@ return view.extend({
         let history = [], busy = false, chatMode = 'ai';
         const modes = `<select id="mode" aria-label="Mode">
             <option value="ai">AI · Layanan publik</option>
+            <option value="agent">Agen · AI + diagnostik</option>
             <option value="shell">Shell · Diagnostik lokal</option>
             <option value="system">Sistem · Administrasi lokal</option></select>`;
         const hints = {
             ai:'Prompt dikirim ke layanan publik.',
-            shell:'uptime · free · df -h · uname -a',
+            agent:'AI publik memilih diagnostik. Hasil tetap lokal. Jangan tulis rahasia.',
+            shell:'Cek sistem · uptime · free · df -h · uname -a',
             system:'Bersihkan cache sistem · hostname router · restart, enable atau disable untuk cron / sysntpd'
         };
         const approval = `<label class="approval" hidden>
@@ -35,7 +37,7 @@ return view.extend({
         function setupApproval(area, mode) {
             const toggle=q('#autoApprove');
             const key=area+':'+mode;
-            toggle.parentElement.hidden=mode==='ai' || (area==='chat' && mode==='shell');
+            toggle.parentElement.hidden=mode==='ai' || (area==='chat' && mode!=='system');
             toggle.checked=approvals.has(key);
             toggle.onchange=()=>{
                 if(toggle.checked && window.confirm('Izinkan tindakan lokal yang didukung tanpa popup berikutnya? Perubahan sistem atau jadwal dapat berjalan langsung. Izin ini berakhir saat halaman dimuat ulang.')) approvals.add(key);
@@ -100,6 +102,7 @@ return view.extend({
             };
             const log=q('article');
             const follow=log && log.scrollHeight-log.scrollTop-log.clientHeight<48;
+            target.classList.toggle('terminal',job.mode==='shell'||job.mode==='agent');
             format(target,[job.text,job.error].filter(Boolean).join('\n') || (job.active?'…':'Belum ada hasil'));
             if(follow) log.scrollTop=log.scrollHeight;
         }
@@ -164,6 +167,7 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
 #autoApprove::before { content:""; display:block; width:16px; height:16px; background:white; border-radius:50%; }
 #autoApprove:checked { background:#10695d; }
 #autoApprove:checked::before { transform:translateX(16px); }
+p.terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-width:100%; }
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -192,12 +196,15 @@ pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding
                 const log = q('article');
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
-                if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek RAM</button> <button>uptime</button></center>';
+                if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek sistem</button> <button>Cek RAM</button></center>';
                 else if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>{
                     const node=E('p',{class:m.role});
-                    if(m.role==='assistant') format(node,m.content);
+                    if(m.role==='assistant'){
+                        if(['agent','shell'].includes(chatMode)) node.classList.add('terminal');
+                        format(node,m.content);
+                    }
                     else node.textContent=m.content;
                     log.append(node);
                 });
