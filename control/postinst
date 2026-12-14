@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+[ -z "$IPKG_INSTROOT" ] || exit 1
+/usr/lib/tgpt-ui/core.py install
+/etc/init.d/tgpt enable
+/etc/init.d/tgpt restart
+rm -f /tmp/luci-indexcache*
+/etc/init.d/rpcd restart

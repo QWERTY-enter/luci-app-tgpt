@@ -1,0 +1,8 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+/etc/init.d/tgpt stop
+/etc/init.d/tgpt disable
+if [ "$1" = remove ]; then
+ [ "$(readlink /usr/bin/tgpt)" != /usr/lib/tgpt-ui/tgpt ] || rm /usr/bin/tgpt
+ rm -f /usr/lib/tgpt-ui/tgpt
+fi

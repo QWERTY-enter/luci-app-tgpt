@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+import json, sys
+from core import STATE, run
+
+try:
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    print(json.dumps(run(sys.argv[1], json.loads(sys.argv[2]))))
+except Exception:
+    print(json.dumps(dict(error='Periksa isian, koneksi, atau status core. Coba lagi nanti.')))
