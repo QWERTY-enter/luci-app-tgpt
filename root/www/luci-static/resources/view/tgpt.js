@@ -26,6 +26,11 @@ return view.extend({
 #tg section{background:white;border:1px solid #dfe9e7;border-radius:20px;padding:clamp(15px,3vw,32px);box-shadow:0 12px 30px #16463e08}
 #tg small{color:#57716e}#tg h2{color:inherit;font:600 24px system-ui;margin:8px 0 20px;border:0;padding:0}#tg article{min-height:320px;max-height:52vh;overflow:auto;padding:16px 0}#tg center{padding-top:65px}#tg center b{font-size:30px;margin:0 0 10px}
 #tg input:not([type=checkbox]),#tg textarea{display:block;width:100%;height:auto;font:inherit;color:inherit;background:#f8faf9;border:1px solid #d8e4e1;padding:13px;border-radius:12px;margin:6px 0 18px;resize:vertical}#tg footer textarea{flex:1;min-width:140px;margin:0}#tg p{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6f5;padding:14px;border-radius:15px;max-width:85%}#tg .user{margin-left:auto;background:#daf1ea}#tg output{display:block;color:#976236;margin-top:10px}
+#tg .toggle{display:inline-flex;gap:8px;align-items:center;margin:0 16px 12px 0;cursor:pointer}
+#tg .toggle input{appearance:none;width:38px;height:22px;background:#adbdbb;border-radius:16px;border:0;margin:0;padding:3px;cursor:pointer}
+#tg .toggle input:checked{background:#10695d}#tg .toggle input:disabled{opacity:.4}
+#tg .toggle input:before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white;transition:transform .15s}
+#tg .toggle input:checked:before{transform:translateX(16px)}
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Teks','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -60,9 +65,26 @@ return view.extend({
                     page(0);
                 });
             } else if(i===1) {
-                box.innerHTML='<h2>Teks</h2><textarea rows="5" maxlength="4000" placeholder="Prompt tanpa riwayat"></textarea><button class="go">Jalankan</button><p hidden></p>';
+                box.innerHTML=`<h2>Teks</h2>
+                    <label class="toggle"><input type="checkbox" role="switch" id="shell">Shell (-s)</label>
+                    <label class="toggle"><input type="checkbox" role="switch" id="auto" disabled>Auto (-y) · terbatas</label>
+                    <div><small></small></div>
+                    <textarea rows="5" maxlength="3800" placeholder="Prompt tanpa riwayat"></textarea>
+                    <button class="go">Jalankan</button><p hidden></p>`;
+                const shell=q('#shell'), auto=q('#auto');
+                shell.onchange=auto.onchange=()=>{
+                    auto.disabled=!shell.checked;
+                    if(!shell.checked) auto.checked=false;
+                    q('small').textContent=auto.checked ? 'Eksekusi lokal: uptime, free, df -h, uname -a.' :
+                        shell.checked ? 'Pratinjau saja · perintah tidak dijalankan.' : '';
+                    q('.go').textContent=auto.checked ? 'Jalankan diagnostik' : shell.checked ? 'Buat perintah' : 'Jalankan';
+                    q('p').hidden=true;
+                };
                 bind('.go',async()=>{
-                    const reply=await call('tx',{text:q('textarea').value});
+                    const text=q('textarea').value.trim();
+                    if(!text) throw Error('Isi prompt terlebih dahulu.');
+                    q('p').hidden=true;
+                    const reply=await call('tx',{text,shell:shell.checked,auto:auto.checked});
                     q('p').hidden=false;
                     q('p').textContent=reply.text;
                 });

@@ -30,3 +30,21 @@ with tempfile.TemporaryDirectory() as folder, patch('platform.machine', return_v
         else:
             raise AssertionError('corrupt update accepted')
     assert core.CORE.read_bytes() == stub
+
+with patch.object(core, 'ask', return_value='uptime') as ask, patch.object(core, 'execute', return_value='ok') as execute:
+    request = dict(text='lama aktif', shell=True)
+    assert core.run('tx', request)['text'] == 'uptime'
+    execute.assert_not_called()
+    request['auto'] = True
+    assert core.run('tx', request)['text'] == 'uptime\n\nok'
+    execute.assert_called_once_with('/bin/busybox', 'uptime')
+    ask.return_value = 'uptime; date'
+    assert 'error' in core.run('tx', request)
+    execute.assert_called_once()
+    request['shell'] = False
+    try:
+        core.run('tx', request)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('auto without shell')

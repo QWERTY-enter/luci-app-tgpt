@@ -94,6 +94,34 @@ def ask(text, history):
     return answer[:16000]
 
 
+# Native -s prompts on a TTY and -y executes arbitrary provider output.
+# Use non-interactive generation and dispatch only fixed local diagnostics.
+DIAGNOSTICS = {
+    'uptime': ('/bin/busybox', 'uptime'),
+    'free': ('/bin/busybox', 'free'),
+    'df -h': ('/bin/busybox', 'df', '-h'),
+    'uname -a': ('/bin/busybox', 'uname', '-a'),
+}
+
+
+def manual(data):
+    shell, auto = data.get('shell', False), data.get('auto', False)
+    if type(shell) is not bool or type(auto) is not bool or (auto and not shell):
+        raise ValueError('Mode tidak valid')
+    if not shell:
+        return dict(text=ask(data['text'], []))
+    instruction = 'Respond only with one OpenWrt shell command, without markdown. '
+    if auto:
+        instruction += 'Choose only from: ' + ', '.join(DIAGNOSTICS) + '. If unrelated reply NONE. '
+    command = ask(instruction + data['text'], []).strip()
+    if not auto:
+        return dict(text=command)
+    argv = DIAGNOSTICS.get(command)
+    if not argv:
+        return dict(error='Tidak dijalankan: perintah di luar daftar diagnostik.')
+    return dict(text=command + '\n\n' + execute(*argv))
+
+
 def run(action, data):
     c = read(CONFIG, dict(prompt='', interval=60, enabled=False))
     if action == 'save':
@@ -103,7 +131,9 @@ def run(action, data):
                 len(c['prompt']) <= 4000 and (not c['enabled'] or c['prompt'].strip())):
             raise ValueError('Periksa prompt dan interval.')
         save(CONFIG, c)
-    elif action in ('chat', 'tx'):
+    elif action == 'tx':
+        return manual(data)
+    elif action == 'chat':
         return dict(text=ask(data['text'], data.get('history', [])))
     elif action == 'now':
         save(STATE/'last', dict(at=int(time.time()), text=ask(c['prompt'], [])))
