@@ -1,0 +1,4 @@
+#!/bin/sh
+[ -z "$IPKG_INSTROOT" ] || exit 0
+/etc/init.d/tgpt stop
+/etc/init.d/tgpt disable
