@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.8.0-1'
+APP_VERSION = '2.8.1-1'
 
 
 def fetch_file(name, limit):
@@ -297,8 +297,41 @@ def diagnostics(text, publish):
     return '\n\n'.join(results)
 
 
+# The public provider never receives local paths or listing output.
+LIST_DIRS = {'/', '/tmp', '/etc', '/etc/config', '/var', '/var/log', '/mnt', '/www',
+             '/bin', '/sbin', '/usr', '/usr/bin', '/usr/sbin', '/overlay'}
+
+
+def listing(text, previous=''):
+    text = re.sub(r'^(?:(?:tolong|please|coba|lalu|sekarang|kemudian)\s+)+', '', text)
+    base = previous if previous in LIST_DIRS else '/tmp'
+    if previous in LIST_DIRS and text in ('tampilkan file tersembunyi', 'lihat semua', 'tampilkan semua',
+                                          'show hidden files', 'lebih detail', 'ulangi', 'cek lagi'):
+        text = 'ls -la'
+    if previous in LIST_DIRS and re.fullmatch(r'(?:di |kalau )?/[a-z/]*', text):
+        text = 'ls -la ' + text.split()[-1]
+    command = re.fullmatch(r'ls(?: -([alhA1]{1,5}))?(?: ((?!-)[a-z0-9_/.-]+))?', text)
+    if command:
+        flags, path = command.groups()
+    else:
+        request = re.fullmatch(
+            r'(?:list|show|lihat|tampilkan|daftar|buka|cek|periksa|apa)(?: (?:isi|files?|semua|directory|direktori|folder|di|in|of|yang|ada))* ([a-z0-9_/.-]+)', text)
+        if not request:
+            return None
+        flags, path = 'la', request[1]
+    path = (('/'+path.strip('/')) if path else base)
+    if path not in LIST_DIRS:
+        return None
+    args = ('/bin/busybox', 'ls') + (('-'+flags,) if flags else ()) + (path,)
+    return ' '.join(args[1:]), args
+
+
 def resolve(mode, text):
     name = ' '.join(text.lower().split()).rstrip('.!')
+    if mode == 'shell':
+        entry = listing(' '.join(text.split()).strip('`').rstrip('?!')) or listing(name.rstrip('?'))
+        if entry:
+            return entry
     name = ALIASES.get(name, name)
     if mode == 'agent':
         if not text.strip():
@@ -341,7 +374,7 @@ def package_intent(text):
     return re.search(r'\b(?:instal+l?|menginstal|pasang|memasang|carikan|cari paket|rekomendasi paket)\b', text, re.I)
 
 
-def route(text, schedule=False):
+def route(text, schedule=False, previous=''):
     # -s requests a preview, never an interactive root shell.
     if re.match(r'^(?:tgpt\s+)?-s(?:\s|$)', text):
         prompt = re.sub(r'^(?:tgpt\s+)?-s\s*', '', text).strip().strip('"').strip("'")
@@ -350,7 +383,10 @@ def route(text, schedule=False):
         for mode in ('shell', 'system'):
             try:
                 name, _ = resolve(mode, prompt)
-                return dict(mode=mode, command=name)
+                result = dict(mode=mode, command=name)
+                if name.startswith('ls '):
+                    result['directory'] = name.split()[-1]
+                return result
             except ValueError:
                 pass
         if prompt.startswith('-'):
@@ -364,6 +400,12 @@ def route(text, schedule=False):
         if name in DIAGNOSTICS:
             return dict(mode='shell', command=name)
         return dict(error='Tidak ada perintah yang sesuai. Tidak ada tindakan dijalankan.')
+    normalized = ' '.join(text.split()).strip('`').rstrip('?!')
+    entry = listing(normalized, previous) or listing(normalized.lower(), previous)
+    if entry:
+        return dict(mode='shell', local=entry[0], directory=entry[1][-1])
+    if re.match(r'^(?:ls(?:\s|$)|(?:list|show|tampilkan|lihat|daftar) (?:directory|folder|direktori)\b)', normalized, re.I):
+        return dict(error='Direktori atau opsi ls tidak didukung. Contoh: ls -la /tmp. Permintaan tetap lokal.')
     # Classify locally before sending any prompt to a public service.
     for mode in ('shell', 'system'):
         try:
@@ -626,7 +668,7 @@ def run(action, data, privileged=False):
     if mode not in ('ai', 'shell', 'system', 'agent') or (mode != 'ai' and not privileged):
         raise PermissionError()
     if action == 'route':
-        return route(data['text'], data.get('schedule', False))
+        return route(data['text'], data.get('schedule', False), data.get('previous', ''))
     if action in ('progress', 'stop'):
         return progress(action, data, privileged)
     if action == 'install-package':

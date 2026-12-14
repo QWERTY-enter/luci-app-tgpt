@@ -187,3 +187,17 @@ with patch.object(core,'execute',return_value='df -h'):
     assert core.route('-s bagaimana kapasitas disk?')['command']=='df -h'
 with patch.object(core,'execute',return_value='free; date'):
     assert 'error' in core.route('-s bagaimana kondisi memori?')
+
+# The two messages in the mobile report and their follow-ups stay local.
+with patch.object(core, 'ask') as provider:
+    for prompt in ['List directory tmp', 'ls -la /tmp', 'Tolong tampilkan isi folder /tmp']:
+        result = core.route(prompt)
+        assert result == dict(mode='shell',local='ls -la /tmp',directory='/tmp')
+        assert core.resolve('shell',result['local'])[1] == ('/bin/busybox','ls','-la','/tmp')
+    assert core.route('ls -Al /tmp')['local']=='ls -Al /tmp'
+    assert core.route('tampilkan file tersembunyi', previous='/etc')['local']=='ls -la /etc'
+    assert core.route('sekarang /mnt', previous='/tmp')['directory']=='/mnt'
+    assert core.route('-s ls -la /tmp')['command']=='ls -la /tmp'
+    assert 'error' in core.route('ls -la /tmp; date')
+    assert 'error' in core.route('ls /tmp/../root')
+    provider.assert_not_called()

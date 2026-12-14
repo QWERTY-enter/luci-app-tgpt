@@ -294,7 +294,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
             }
             if (!i) {
                 box.innerHTML = `<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
-                q('small').textContent='Otomatis · AI publik, jangan kirim rahasia';
+                q('small').textContent='Shell lokal aktif · AI publik untuk pertanyaan umum';
                 const log = q('article');
                 let lastTop=0;
                 log.addEventListener('scroll',()=>{
@@ -304,7 +304,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 },{passive:true});
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
-                if(!history.length) log.innerHTML='<center><b>✳</b><h2>Apa yang ingin kamu lakukan?</h2><button>Cek sistem</button> <button>Install DNS adblock</button> <button>Jelaskan DNS</button></center>';
+                if(!history.length) log.innerHTML='<center><b>✳</b><h2>Apa yang ingin kamu lakukan?</h2><button>List directory tmp</button> <button>Cek sistem</button> <button>Install DNS adblock</button> <button>Jelaskan DNS</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>{
                     const node=E('div',{class:m.role});
@@ -324,8 +324,9 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 bind('.go',async()=>{
                     const input=q('textarea').value.trim();
                     if(!input) return;
-                    const {mode:chatMode,command}=await call('route',{text:input});
-                    const text=command || input;
+                    const previous=history.slice().reverse().find(m=>m.directory)?.directory;
+                    const {mode:chatMode,command,local,directory}=await call('route',{text:input,previous});
+                    const text=command || local || input;
                     if((command || chatMode==='system') && !await approve(chatMode,text)) return;
                     const intent=text.match(/^(?:ya,?\s+)?(?:install?|pasang|lanjut)(?:\s+([a-z0-9+._-]+))?[.!]?$/i);
                     const selected=offer && intent && (intent[1] || offer.choices[0]);
@@ -334,7 +335,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                         if(!await permission('opkg install '+selected,'Paket dan dependensi akan dipasang sebagai root. Jangan matikan router.')) return;
                         job=await call('install-package',{mode:offer.mode,id:offer.id,package:selected});
                     } else {
-                        job=await call('start',{mode:chatMode,text,history:history.filter(m=>m.mode==='ai').slice(-8).map(({role,content})=>({role,content}))});
+                        job=await call('start',{mode:chatMode,text,history:chatMode==='ai'?history.filter(m=>m.mode==='ai').slice(-8).map(({role,content})=>({role,content})):[]});
                     }
                     offer=null;
                     choices.replaceChildren();
@@ -342,7 +343,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                     q('output').textContent='';
                     if(!history.length) log.replaceChildren();
                     const target=E('div',{class:'assistant'});
-                    log.append(E('p',{class:'user'},[document.createTextNode(text)]),target);
+                    log.append(E('p',{class:'user'},[document.createTextNode(input)]),target);
                     log.paused=false;
                     followOutput(log);
                     const deadline=Date.now()+(job.installing?600000:120000);
@@ -374,7 +375,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                             choices.append(button);
                         }
                     }
-                    history.push({mode:job.mode,role:'user',content:text},{mode:job.mode,role:'assistant',content:job.text||target.textContent});
+                    history.push({mode:job.mode,role:'user',content:input,directory:job.error?undefined:directory},{mode:job.mode,role:'assistant',content:job.text||target.textContent});
                 });
             } else if(i===1) {
                 box.innerHTML=`<h2>Otomasi</h2><small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
@@ -403,8 +404,8 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 setTimeout(poll,c.last.active?650:4000);
                 async function save(now){
                     const prompt=q('textarea').value.trim();
-                    const {mode,command}=await call('route',{text:prompt,schedule:true});
-                    const data={mode,prompt:command||prompt,interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
+                    const {mode,command,local}=await call('route',{text:prompt,schedule:true});
+                    const data={mode,prompt:command||local||prompt,interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
                     if((command || data.mode==='system') && (now || data.enabled)){
                         const timing=(now?'Jalankan sekarang. ':'')+(data.enabled?`Jadwal aktif setiap ${data.interval} menit tanpa konfirmasi berikutnya. Eksekusi pertama bisa langsung berjalan.`:'');
                         if(!await approve(data.mode,data.prompt,timing)){
