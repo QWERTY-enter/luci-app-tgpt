@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.6.0-1'
+APP_VERSION = '2.7.0-1'
 
 
 def fetch_file(name, limit):
@@ -333,11 +333,117 @@ def perform(mode, text):
     return name + '\n' + (output or 'Berhasil dijalankan.')
 
 
+OPKG = '/bin/opkg'
+PACKAGE = re.compile(r'[a-z0-9][a-z0-9+._-]{0,95}')
+
+
+def package_intent(text):
+    return re.search(r'\b(?:instal+l?|menginstal|pasang|memasang|carikan|cari paket|rekomendasi paket)\b', text, re.I)
+
+
+def route(text, schedule=False):
+    # Classify locally before sending any prompt to a public service.
+    for mode in ('shell', 'system'):
+        try:
+            resolve(mode, text)
+            return dict(mode=mode)
+        except ValueError:
+            pass
+    if package_intent(text):
+        if schedule:
+            return dict(error='Cari dan konfirmasi pemasangan paket melalui Chat.')
+        return dict(mode='agent')
+    if re.search(r'\b(cek|check|periksa|diagnosis|diagnosa|analisis|kenapa)\b', text, re.I) and re.search(
+            r'\b(router|sistem|system|memori|ram|disk|kernel|cpu|storage|penyimpanan)\b', text, re.I):
+        return dict(mode='agent')
+    return dict(mode='ai')
+
+
+def package_terms(text, agent, publish):
+    query = text.lower()
+    words = re.findall(r'[a-z0-9][a-z0-9+._-]+', query)
+    ignore = 'saya mau ingin tolong bisa apakah untuk di router ini openwrt instal install menginstal pasang memasang carikan cari paket rekomendasi opkg dong yang'.split()
+    terms = [w.rstrip('.') for w in words if w not in ignore and len(w)>2]
+    if re.search(r'ad[ -]?block|blokir iklan|pemblokir iklan', query):
+        terms = ['adblock', 'adblock-fast', 'adguardhome']
+    if agent:
+        publish('AI mencari nama paket')
+        prompt = 'Suggest up to four relevant OpenWrt opkg package names as a JSON array only: '+text[:500]
+        try:
+            suggestions = json.loads(execute(*ai_args(prompt, []), timeout=12))
+            if isinstance(suggestions, list):
+                extra = [s for s in suggestions[:4] if isinstance(s,str) and PACKAGE.fullmatch(s)]
+                terms = terms[:3]+extra+terms[3:]
+        except (ValueError, OSError, subprocess.SubprocessError):
+            publish('Menggunakan kata kunci lokal')
+    return list(dict.fromkeys(t for t in terms if PACKAGE.fullmatch(t)))[:6]
+
+
+def installed_packages():
+    return {line.split(' - ',1)[0] for line in execute(OPKG, 'list-installed', timeout=10).splitlines()}
+
+
+def recommend(text, agent, job, publish):
+    terms = package_terms(text, agent, publish)
+    if not terms:
+        raise ServiceError('Sebutkan paket atau kebutuhan, misalnya install DNS adblock.')
+    publish('Memperbarui indeks opkg')
+    try:
+        execute(OPKG, 'update', timeout=40)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        raise ServiceError('Indeks opkg gagal diperbarui. Periksa WAN, DNS dan feed OpenWrt.')
+    publish('Mencocokkan feed dengan paket terpasang')
+    installed = installed_packages()
+    matches = {}
+    for term in terms:
+        for row in execute(OPKG, 'list', '*'+term+'*', timeout=5).splitlines():
+            fields = row.split(' - ', 2)
+            name = fields[0]
+            if len(fields)<2 or not PACKAGE.fullmatch(name) or term not in name or name.startswith('luci-i18n-'):
+                continue
+            if name == 'luci-app-tgpt':
+                continue
+            matches[name] = fields
+    def rank(name):
+        for index, term in enumerate(terms):
+            if name in (term, 'luci-app-'+term):
+                return index, not name.startswith('luci-app-'), name
+        return len(terms), len(name), name
+    names = sorted(matches, key=rank)[:6]
+    if not names:
+        raise ServiceError('Paket tidak ditemukan di feed perangkat. Coba nama yang lebih spesifik.')
+    job['choices'] = [n for n in names if n not in installed]
+    lines = ['Rekomendasi dari feed router:']
+    for n in names:
+        fields = matches[n]
+        status = ' · terpasang' if n in installed else ''
+        description = fields[2][:140] if len(fields)>2 else ''
+        lines.append(f'{n} · {fields[1]}{status}\n{description}')
+    if 'adblock' in terms:
+        lines.append('Pilih satu solusi DNS. Utamakan luci-app-adblock jika tersedia untuk pengaturan lewat LuCI. Instalasi tidak mengonfigurasi DNS.')
+    return '\n\n'.join(lines)
+
+
+def install_package(name, publish):
+    if not PACKAGE.fullmatch(name):
+        raise PermissionError()
+    if name in installed_packages():
+        return name + ' sudah terpasang.'
+    publish('Memasang ' + name)
+    # Do not kill opkg mid-transaction or automatically replay an installation.
+    result = subprocess.run([OPKG, 'install', name], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode or name not in installed_packages():
+        raise ServiceError('Instalasi gagal atau belum terverifikasi. Periksa ruang flash, dependensi dan feed opkg.')
+    return name + ' berhasil dipasang dan diverifikasi. Periksa konfigurasi sebelum mengaktifkan layanan.'
+
+
 # One RAM-backed slot per channel. Only the procd worker consumes queued jobs.
-def enqueue(channel, data):
+def enqueue(channel, data, install_name=None):
     mode = data.get('mode', 'ai')
     text = data['text'] if channel == 'chat' else data['prompt']
-    if mode != 'ai':
+    search = channel == 'chat' and mode in ('shell','agent') and bool(package_intent(text))
+    if mode != 'ai' and not search and not install_name:
         resolve(mode, text)
     if not text.strip() or len(text) > 4000:
         raise ValueError()
@@ -347,11 +453,17 @@ def enqueue(channel, data):
     with (STATE/'queue.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read(path, {})
-        if old.get('active') and time.time()-old['at'] < 100:
+        if old.get('active') and (old.get('installing') or time.time()-old['at'] < 100):
             raise ValueError('Tugas sebelumnya masih berjalan. Tunggu hingga selesai.')
         job = dict(id=secrets.token_hex(16), mode=mode, at=time.time(), active=True,
                    text='', steps=['Antrean'], elapsed=0)
-        save(path, dict(job, request=dict(text=text, history=data.get('history', [])[-8:])))
+        if install_name:
+            if (channel != 'chat' or old.get('id') != data.get('id') or old.get('active') or
+                    time.time()-old['at'] > 300 or install_name not in old.get('choices', [])):
+                raise ValueError('Pilihan kedaluwarsa. Cari paket kembali.')
+            job['installing'] = True
+        save(path, dict(job, request=dict(text=text, history=data.get('history', [])[-8:],
+                                          search=search, package=install_name)))
         return job
 
 
@@ -441,7 +553,14 @@ def consume(channel):
 
     try:
         text = request['text']
-        if job['mode'] == 'ai':
+        if request.get('search') or request.get('package'):
+            with (STATE/'installer.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if request.get('package'):
+                    job['text'] = install_package(request['package'], publish)
+                else:
+                    job['text'] = recommend(text, job['mode']=='agent', job, publish)
+        elif job['mode'] == 'ai':
             job['text'] = ask(text, request['history'], publish, emit, cancelled)
         else:
             name, argv = resolve(job['mode'], text)
@@ -484,8 +603,14 @@ def run(action, data, privileged=False):
     mode = data.get('mode', 'ai')
     if mode not in ('ai', 'shell', 'system', 'agent') or (mode != 'ai' and not privileged):
         raise PermissionError()
+    if action == 'route':
+        return route(data['text'], data.get('schedule', False))
     if action in ('progress', 'stop'):
         return progress(action, data, privileged)
+    if action == 'install-package':
+        if not privileged or mode not in ('shell','agent') or not PACKAGE.fullmatch(data['package']):
+            raise PermissionError()
+        return enqueue('chat', dict(data, text=data['package']), data['package'])
     if action == 'start':
         return enqueue('chat', data)
     if action == 'plan':

@@ -20,33 +20,8 @@ return view.extend({
         const host = E('div');
         const app = E('div', {id:'tg'});
         host.attachShadow({mode:'open'}).append(app);
-        let history = [], busy = false, chatMode = 'ai';
-        const modes = `<select id="mode" aria-label="Mode">
-            <option value="ai">AI · Layanan publik</option>
-            <option value="agent">Agen · AI + diagnostik</option>
-            <option value="shell">Shell · Diagnostik lokal</option>
-            <option value="system">Sistem · Administrasi lokal</option></select>`;
-        const hints = {
-            ai:'Prompt dikirim ke layanan publik.',
-            agent:'AI publik memilih diagnostik. Hasil tetap lokal. Jangan tulis rahasia.',
-            shell:'Cek sistem · uptime · free · df -h · uname -a',
-            system:'Bersihkan cache sistem · hostname router · restart, enable atau disable untuk cron / sysntpd'
-        };
-        const approval = `<label class="approval" hidden>
-            <input type="checkbox" role="switch" id="autoApprove">Selalu setujui di sesi ini</label>`;
-        const approvals = new Set();
-        function setupApproval(area, mode) {
-            const toggle=q('#autoApprove');
-            const key=area+':'+mode;
-            toggle.parentElement.hidden=mode==='ai' || (area==='chat' && mode!=='system');
-            toggle.checked=approvals.has(key);
-            toggle.onchange=()=>{
-                if(toggle.checked && window.confirm('Izinkan tindakan lokal yang didukung tanpa popup berikutnya? Perubahan sistem atau jadwal dapat berjalan langsung. Izin ini berakhir saat halaman dimuat ulang.')) approvals.add(key);
-                else { approvals.delete(key); toggle.checked=false; }
-            };
-        }
+        let history = [], busy = false;
         async function approve(mode, text, schedule='') {
-            if(q('#autoApprove').checked) return true;
             const {name}=await call('plan',{mode,text});
             const risk=name==='bersihkan cache sistem' ? 'Melepas cache RAM dapat memperlambat router sementara. Tidak menghapus file.' : 'Jalankan tindakan lokal pada router ini?';
             return window.confirm([name,risk,schedule].filter(Boolean).join('\n\n'));
@@ -96,6 +71,7 @@ return view.extend({
             if(previous) cancelAnimationFrame(previous.frame);
             const state=target.playback={id:job.id,text,active:job.active,shown:0};
             const log=schedule?null:q('article');
+            target.classList.toggle('recommendations',!!job.choices);
             target.classList.toggle('terminal',job.mode==='shell'||job.mode==='agent');
             if(job.mode!=='ai'||!job.text||job.error||reduced.matches||
                (schedule && !previous && !job.active)||job.steps?.at(-1)==='Dihentikan'){
@@ -227,11 +203,6 @@ summary { cursor:pointer; font-weight:600; }
 #stop { color:#982f1c; background:#fff0ea; margin-bottom:8px; }
 .assistant strong { display:inline; font:inherit; font-weight:bold; letter-spacing:normal; }
 pre, code { white-space:pre-wrap; background:#dfe9e7; border-radius:6px; padding:3px; }
-.approval { display:flex; align-items:center; gap:9px; margin:12px 0; font-size:13px; cursor:pointer; }
-#autoApprove { appearance:none; width:38px; height:22px; border-radius:20px; background:#667f81; padding:3px; margin:0; cursor:pointer; }
-#autoApprove::before { content:""; display:block; width:16px; height:16px; background:white; border-radius:50%; }
-#autoApprove:checked { background:#10695d; }
-#autoApprove:checked::before { transform:translateX(16px); }
 .terminal { font:13px/1.6 monospace; white-space:pre; overflow-x:auto; max-width:100%; }
 article { overflow-anchor:none; overscroll-behavior:contain; }
 .assistant:not(.terminal) { white-space:normal; line-height:1.65; }
@@ -251,6 +222,9 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
 .assistant hr { border:0; border-top:1px solid #bed6d2; }
 .assistant > :first-child { margin-top:0; }
 .assistant > :last-child { margin-bottom:0; }
+#packages { display:flex; flex-wrap:wrap; gap:6px; max-height:135px; overflow:auto; }
+#packages button { background:#e6f3f0; color:#105951; overflow-wrap:anywhere; }
+.assistant.terminal.recommendations { white-space:pre-wrap; }
 </style><header><strong><b>✳</b>TGPT</strong><nav>${['Chat','Otomasi','Pengaturan'].map((s,j)=>`<button class="${i===j?'on':''}">${s}</button>`).join('')}</nav></header><section></section><output></output>`;
             app.querySelectorAll('nav button').forEach((el,j)=>el.onclick=()=>{if(!busy) page(j)});
             const box = q('section');
@@ -266,16 +240,8 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 };
             }
             if (!i) {
-                box.innerHTML = `${modes}<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>${approval}`;
-                setupApproval('chat',chatMode);
-                q('#mode').value=chatMode;
-                q('#mode').onchange=e=>{
-                    if(busy){e.target.value=chatMode;return;}
-                    chatMode=e.target.value;
-                    history=[];
-                    page(0);
-                };
-                q('small').textContent = hints[chatMode];
+                box.innerHTML = `<footer><small style="margin-right:auto"></small><button id="clear">＋ Chat baru</button></footer><article></article>${panel}<footer><textarea rows="1" maxlength="4000" placeholder="Tulis pesan…"></textarea><button class="go">Kirim ↑</button></footer>`;
+                q('small').textContent='Otomatis · AI publik, jangan kirim rahasia';
                 const log = q('article');
                 let lastTop=0;
                 log.addEventListener('scroll',()=>{
@@ -285,13 +251,12 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 },{passive:true});
                 log.style.maxWidth=80+'ch';
                 log.style.margin='auto';
-                if (!history.length && chatMode!=='ai') log.innerHTML=chatMode==='system' ? '<center><h2>Kelola router</h2><button>Bersihkan cache sistem</button> <button>restart cron</button></center>' : '<center><h2>Diagnostik router</h2><button>Cek sistem</button> <button>Cek RAM</button></center>';
-                else if (!history.length) log.innerHTML = '<center><b>✳</b><h2>Apa yang ingin kamu bahas?</h2><button>Jelaskan DNS</button> <button>Tips hemat bandwidth</button></center>';
+                if(!history.length) log.innerHTML='<center><b>✳</b><h2>Apa yang ingin kamu lakukan?</h2><button>Cek sistem</button> <button>Install DNS adblock</button> <button>Jelaskan DNS</button></center>';
                 log.querySelectorAll('button').forEach(el=>el.onclick=()=>{q('textarea').value=el.textContent;q('textarea').focus()});
                 history.forEach(m=>{
                     const node=E('div',{class:m.role});
                     if(m.role==='assistant'){
-                        if(['agent','shell'].includes(chatMode)) node.classList.add('terminal');
+                        if(['agent','shell'].includes(m.mode)) node.classList.add('terminal');
                         format(node,m.content);
                     }
                     else node.textContent=m.content;
@@ -300,11 +265,25 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 requestAnimationFrame(()=>log.scrollTop=log.scrollHeight);
                 q('#clear').onclick=()=>{if(!busy){history=[];page(0)}};
                 q('textarea').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();q('.go').click()}};
+                const choices=E('div',{id:'packages'});
+                q('article').after(choices);
+                let offer=null;
                 bind('.go',async()=>{
                     const text=q('textarea').value.trim();
                     if(!text) return;
+                    const {mode:chatMode}=await call('route',{text});
                     if(chatMode==='system' && !await approve(chatMode,text)) return;
-                    let job=await call('start',{mode:chatMode,text,history:history.slice(-8)});
+                    const intent=text.match(/^(?:ya,?\s+)?(?:install?|pasang|lanjut)(?:\s+([a-z0-9+._-]+))?[.!]?$/i);
+                    const selected=offer && intent && (intent[1] || offer.choices[0]);
+                    let job;
+                    if(selected && offer.choices.includes(selected)){
+                        if(!window.confirm(`Pasang paket ini beserta dependensinya dari feed router?\n\nopkg install ${selected}\n\nSkrip instalasi berjalan sebagai root dan dapat mengubah layanan. Jangan matikan router.`)) return;
+                        job=await call('install-package',{mode:offer.mode,id:offer.id,package:selected});
+                    } else {
+                        job=await call('start',{mode:chatMode,text,history:history.filter(m=>m.mode==='ai').slice(-8).map(({role,content})=>({role,content}))});
+                    }
+                    offer=null;
+                    choices.replaceChildren();
                     q('textarea').value='';
                     q('output').textContent='';
                     if(!history.length) log.replaceChildren();
@@ -312,7 +291,7 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                     log.append(E('p',{class:'user'},[document.createTextNode(text)]),target);
                     log.paused=false;
                     followOutput(log);
-                    const deadline=Date.now()+100000;
+                    const deadline=Date.now()+(job.installing?600000:120000);
                     let failures=0;
                     while(true){
                         showJob(job,target,false);
@@ -329,21 +308,24 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                             await new Promise(done=>setTimeout(done,500*failures));
                         }
                     }
-                    history.push({role:'user',content:text},{role:'assistant',content:job.text||target.textContent});
+                    if(job.choices?.length && !job.error){
+                        offer=job;
+                        for(const name of job.choices){
+                            const button=E('button',{},[document.createTextNode('Pasang '+name)]);
+                            button.onclick=()=>{
+                                q('textarea').value='pasang '+name;
+                                q('.go').click();
+                            };
+                            choices.append(button);
+                        }
+                    }
+                    history.push({mode:job.mode,role:'user',content:text},{mode:job.mode,role:'assistant',content:job.text||target.textContent});
                 });
             } else if(i===1) {
-                box.innerHTML=`<h2>Otomasi</h2>${modes}<small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>${approval}
+                box.innerHTML=`<h2>Otomasi</h2><small id="hint"></small><textarea rows="4" maxlength="4000" placeholder="Prompt"></textarea>
                     <label>Interval (menit)<input type="number" min="5" max="1440"></label>
                     <footer><label><input id="scheduled" type="checkbox"> Aktif</label><button class="go">Simpan</button><button id="now">Simpan & jalankan</button></footer><hr><small></small>${panel}<div class="assistant"></div>`;
-                const mode=q('#mode');
-                mode.value=c.mode||'ai';
-                setupApproval('schedule',mode.value);
-                q('#hint').textContent=hints[mode.value];
-                mode.onchange=()=>{
-                    setupApproval('schedule',mode.value);
-                    q('textarea').value='';
-                    q('#hint').textContent=hints[mode.value];
-                };
+                q('#hint').textContent='Otomatis · Pertanyaan umum dikirim ke AI publik.';
                 q('textarea').value=c.prompt;
                 q('[type=number]').value=c.interval;
                 q('#scheduled').checked=c.enabled;
@@ -365,8 +347,10 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                 }
                 setTimeout(poll,c.last.active?650:4000);
                 async function save(now){
-                    const data={mode:mode.value,prompt:q('textarea').value.trim(),interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
-                    if(data.mode!=='ai' && (now || data.enabled)){
+                    const prompt=q('textarea').value.trim();
+                    const {mode}=await call('route',{text:prompt,schedule:true});
+                    const data={mode,prompt,interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
+                    if(data.mode==='system' && (now || data.enabled)){
                         const timing=(now?'Jalankan sekarang. ':'')+(data.enabled?`Jadwal aktif setiap ${data.interval} menit tanpa konfirmasi berikutnya. Eksekusi pertama bisa langsung berjalan.`:'');
                         if(!await approve(data.mode,data.prompt,timing)){
                             q('output').textContent='Dibatalkan';

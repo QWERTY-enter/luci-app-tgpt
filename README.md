@@ -1,9 +1,9 @@
-# luci-app-tgpt 2.6.0-1
+# luci-app-tgpt 2.7.0-1
 
 LuCI untuk [TGPT Go](https://github.com/aandrew-me/tgpt). Build `sh build.sh`. Di OpenWrt dengan opkg:
 
 ```sh
-opkg update && opkg install /tmp/luci-app-tgpt_2.6.0-1_all.ipk
+opkg update && opkg install /tmp/luci-app-tgpt_2.7.0-1_all.ipk
 ```
 
 Installer mengambil binary Linux rilis stabil terbaru dari GitHub, memeriksa ukuran, SHA256 metadata rilis dan `--version`, lalu memasang `/usr/bin/tgpt`. Akses GitHub API dan host unduhan GitHub wajib. Tidak perlu pip. Python 3 tetap dipakai untuk pengontrol dan dipasang lewat opkg. CPU: x86_64, i386/i686, armv6l/armv7l, aarch64. MIPS tidak tersedia. Kegagalan postinst bukan rollback otomatis opkg.
@@ -16,7 +16,7 @@ Tes `python3 -B tests/controller.py` memakai simulasi GitHub dan executable loka
 
 ## Chat dan Otomasi
 
-Pilih mode sebelum mengetik. AI memakai provider publik. Shell dan Sistem diproses lokal dengan izin `luci-app-tgpt-system`, tanpa mengirim hasil ke provider. Pergantian mode menghapus percakapan. Jadwal lama tetap dalam mode AI.
+Chat dan Otomasi memilih tindakan otomatis tanpa dropdown. Diagnostik lokal berjalan langsung. Perubahan sistem perlu konfirmasi, bukan eksekusi bebas `-s -y`. Pertanyaan umum dan permintaan Agen dapat dikirim ke provider publik. Riwayat hasil lokal tidak disertakan. Jadwal lama tetap berjalan sesuai konfigurasi sebelumnya hingga disimpan ulang.
 
 - Shell: `uptime`, `free`, `df -h`, `uname -a`, `cek RAM`, `cek penyimpanan`.
 - Sistem: `bersihkan cache system` atau `bersihkan cache sistem` menjalankan sync dan meminta kernel melepas page cache, dentries, dan inode yang dapat direklamasi. Ini bukan penghapusan file. Linux mengelola cache otomatis; pembersihan rutin bisa memperlambat router dan meningkatkan I/O.
@@ -28,9 +28,9 @@ Tindakan Sistem di Chat perlu konfirmasi. Jadwal lokal yang diaktifkan dapat seg
 
 Worker procd membaca stdout `tgpt --quiet` atau diagnostik lokal secara bertahap. LuCI membaca snapshot RAM tiap 650 ms selama tugas aktif, 4 detik saat Otomasi menunggu. Provider yang membuffer tetap menampilkan hasil sekaligus. Panel proses menampilkan tahapan nyata, bukan penalaran internal. Satu tugas per kanal; hasil chat terakhir dibersihkan setelah 5 menit, hasil otomasi terakhir disimpan sampai diganti atau reboot. Hentikan hanya berlaku untuk respons AI aktif, tidak mematikan jadwal atau membatalkan perubahan sistem.
 
-Switch **Selalu setujui di sesi ini** di bawah input Chat Sistem dan Otomasi lokal melewati popup setelah persetujuan awal. Berlaku per halaman dan mode hingga reload, tanpa mengubah ACL atau daftar perintah. Chat Shell sudah langsung menjalankan diagnostik.
+Chat: ketik `saya mau install DNS adblock`. Agen menyarankan kata kunci; router menjalankan `opkg update`, mencari paket pada feed yang dikonfigurasi dan memeriksa paket terpasang. Pilih paket dan konfirmasi sebelum `opkg install`. Gunakan hanya feed tepercaya. Instalasi tidak mengatur DNS otomatis dan tidak tersedia untuk jadwal.
 
-**Agen** (Chat dan Otomasi): pertanyaan bebas dikirim ke provider publik untuk memilih satu atau beberapa diagnostik. Hasil pemeriksaan tidak dikirim kembali. Hanya daftar JSON berisi nama diagnostik yang valid diterima. Untuk pemeriksaan lokal tanpa provider, gunakan Shell → `Check system ini` atau `Cek sistem` (uptime, memori, disk, kernel).
+**Agen** (Chat dan Otomasi): pertanyaan bebas dikirim ke provider publik untuk memilih satu atau beberapa diagnostik. Hasil pemeriksaan tidak dikirim kembali. Hanya daftar JSON berisi nama diagnostik yang valid diterima. Untuk pemeriksaan lokal tanpa provider, ketik `Check system ini` atau `Cek sistem` (uptime, memori, disk, kernel).
 
 Pemulihan AI/Agen: sebelum ada jawaban, kegagalan sementara dapat mengirim prompt yang sama ke maksimal tiga provider publik berbeda (jeda 1 dan 2 detik). Batas tunggu awal 18 detik, jeda output 22 detik dan anggaran streaming 65 detik. Jika terdeteksi pembatasan layanan atau respons parsial, tidak ada pengiriman ulang otomatis. Tindakan lokal tidak diulang. Gangguan polling Chat dicoba ulang tanpa mengirim ulang tugas.
 
