@@ -34,19 +34,22 @@ return view.extend({
             card.scrollIntoView?.({block:'nearest'});
             return new Promise(resolve=>{
                 const finish=ok=>{
+                    clearTimeout(expiry);
                     card.remove();
                     q('output').textContent=ok?'Memproses…':'Dibatalkan';
                     resolve(ok);
                 };
+                const expiry=setTimeout(()=>finish(false),90000);
                 yes.onclick=()=>finish(true);
                 no.onclick=()=>finish(false);
                 card.onkeydown=e=>{if(e.key==='Escape') finish(false);};
             });
         }
-        async function approve(mode, text, schedule='') {
-            const {name}=await call('plan',{mode,text});
-            const risk=name==='bersihkan cache sistem' ? 'Melepas cache RAM dapat memperlambat router sementara.' : '';
-            return permission(name,[risk,schedule].filter(Boolean).join(' '));
+        async function submit(action,data){
+            const result=await call(action,data);
+            if(!result.approval) return result;
+            if(!await permission(result.name,result.note)) return null;
+            return call(action,{...data,approval:result.approval});
         }
         function suggestions(text, container){
             const parsed=document.createElement('div');
@@ -57,7 +60,7 @@ return view.extend({
                 if(!label || label.length>84 || label.includes('\n')) continue;
                 const cmd=label.replace(/^\$\s+|^-s\s+/, '');
                 if(/^(?:free|uptime|date|df -h|uname -a|cek sistem|bersihkan cache sistem|(?:restart|enable|disable) (?:cron|sysntpd))$/i.test(cmd))
-                    items.set('Tinjau: '+cmd,'-s '+cmd);
+                    items.set('Pilih: '+cmd,'-s '+cmd);
                 else if(/^opkg install [a-z0-9][a-z0-9+._-]*$/.test(cmd))
                     items.set('Cari: '+cmd.slice(13),cmd);
                 else if(node.tagName==='LI' && !node.querySelector('code'))
@@ -327,16 +330,15 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                     const previous=history.slice().reverse().find(m=>m.directory)?.directory;
                     const {mode:chatMode,command,local,directory}=await call('route',{text:input,previous});
                     const text=command || local || input;
-                    if((command || chatMode==='system') && !await approve(chatMode,text)) return;
                     const intent=text.match(/^(?:ya,?\s+)?(?:install?|pasang|lanjut)(?:\s+([a-z0-9+._-]+))?[.!]?$/i);
                     const selected=offer && intent && (intent[1] || offer.choices[0]);
                     let job;
                     if(selected && offer.choices.includes(selected)){
-                        if(!await permission('opkg install '+selected,'Paket dan dependensi akan dipasang sebagai root. Jangan matikan router.')) return;
-                        job=await call('install-package',{mode:offer.mode,id:offer.id,package:selected});
+                        job=await submit('install-package',{mode:offer.mode,id:offer.id,package:selected});
                     } else {
-                        job=await call('start',{mode:chatMode,text,history:chatMode==='ai'?history.filter(m=>m.mode==='ai').slice(-8).map(({role,content})=>({role,content})):[]});
+                        job=await submit('start',{mode:chatMode,text,history:chatMode==='ai'?history.filter(m=>m.mode==='ai').slice(-8).map(({role,content})=>({role,content})):[]});
                     }
+                    if(!job) return;
                     offer=null;
                     choices.replaceChildren();
                     q('textarea').value='';
@@ -406,14 +408,9 @@ article { overflow-anchor:none; overscroll-behavior:contain; }
                     const prompt=q('textarea').value.trim();
                     const {mode,command,local}=await call('route',{text:prompt,schedule:true});
                     const data={mode,prompt:command||local||prompt,interval:Number(q('[type=number]').value),enabled:q('#scheduled').checked};
-                    if((command || data.mode==='system') && (now || data.enabled)){
-                        const timing=(now?'Jalankan sekarang. ':'')+(data.enabled?`Jadwal aktif setiap ${data.interval} menit tanpa konfirmasi berikutnya. Eksekusi pertama bisa langsung berjalan.`:'');
-                        if(!await approve(data.mode,data.prompt,timing)){
-                            q('output').textContent='Dibatalkan';
-                            return;
-                        }
-                    }
-                    c=await call('save',{...data,immediate:now});
+                    const saved=await submit('save',{...data,immediate:now});
+                    if(!saved) return;
+                    c=saved;
                     page(i);
                 }
                 bind('.go',()=>save(false));

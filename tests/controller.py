@@ -209,3 +209,22 @@ assert not core.parse_plan('[{"source":"meminfo","limit":-1}]', core.capabilitie
 assert core.route('Berapa suhu CPU?')['mode']=='agent'
 with patch.object(core,'ask',side_effect=core.ServiceError('Offline')), patch.object(core,'cpu_usage',return_value='cpu: 12%'):
     assert 'cpu: 12%' in core.diagnostics('cek CPU', lambda _:None)
+
+with tempfile.TemporaryDirectory() as folder, patch.object(core,'run',return_value={'ok':True}) as dispatch:
+    core.STATE=Path(folder)
+    assert core.local_request('start',dict(mode='shell',text='free'))['ok']
+    dispatch.reset_mock()
+    data=dict(mode='system',text='restart cron')
+    prompt=core.local_request('start',data)
+    dispatch.assert_not_called()
+    confirmed=dict(data,approval=prompt['approval'])
+    for request in [dict(confirmed,text='restart sysntpd'),confirmed,confirmed]:
+        try:
+            core.local_request('start',request)
+        except ValueError:
+            continue
+    dispatch.assert_called_once_with('start',data,privileged=True)
+    assert 'approval' in core.local_request('install-package',dict(mode='agent',package='adblock'))
+    schedule=dict(mode='system',prompt='restart cron',interval=60,enabled=True)
+    assert '60 menit' in core.local_request('save',schedule)['note']
+    assert core.local_request('save',dict(schedule,enabled=False))['ok']

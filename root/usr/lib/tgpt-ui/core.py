@@ -94,7 +94,7 @@ def install():
 
 
 APP = 'QWERTY-enter/luci-app-tgpt'
-APP_VERSION = '2.9.0-1'
+APP_VERSION = '2.9.1-1'
 
 
 def fetch_file(name, limit):
@@ -733,6 +733,50 @@ def consume(channel):
             job['error'] = 'Tugas gagal. Periksa layanan dan log router.'
     job.update(active=False, at=time.time())
     publish(step)
+
+
+def local_request(action, data):
+    """RPC boundary: bind a single-use confirmation to an exact local request."""
+    mode = data['mode']
+    if mode not in ('shell', 'system', 'agent') or action not in ('install-package', 'start', 'save', 'plan'):
+        raise PermissionError()
+    note = []
+    if action == 'install-package':
+        if mode == 'system' or not PACKAGE.fullmatch(data['package']):
+            raise PermissionError()
+        name = 'opkg install ' + data['package']
+        note.append('Paket dan dependensi dipasang sebagai root. Jangan matikan router.')
+    elif mode == 'system' and (action == 'start' or
+            (action == 'save' and (data.get('enabled') or data.get('immediate')))):
+        name = resolve(mode, data['text'] if action == 'start' else data['prompt'])[0]
+        if name == 'bersihkan cache sistem':
+            note.append('Router dapat melambat sementara.')
+        if action == 'start' or data.get('immediate'):
+            note.append('Jalankan sekarang.')
+        if action == 'save' and data.get('enabled'):
+            interval = data['interval']
+            if type(interval) is not int or not 5 <= interval <= 1440:
+                raise ValueError('Interval harus 5–1440 menit.')
+            note.append(f'Ulangi setiap {interval} menit tanpa konfirmasi berikutnya. Bisa langsung berjalan.')
+    else:
+        return run(action, data, privileged=True)
+
+    token = data.get('approval')
+    payload = {k:v for k,v in data.items() if k != 'approval'}
+    digest = hashlib.sha256(json.dumps([action, payload], sort_keys=True).encode()).hexdigest()
+    path = STATE/'approval'
+    with (STATE/'approval.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if token is None:
+            token = secrets.token_hex(24)
+            save(path, dict(token=token, digest=digest, expires=time.monotonic()+90))
+            return dict(approval=token, name=name, note=' '.join(note))
+        pending = read(path, {})
+        if (not isinstance(token, str) or pending.get('digest') != digest or
+                not secrets.compare_digest(token, pending['token']) or time.monotonic() >= pending['expires']):
+            raise ValueError('Persetujuan tidak valid atau kedaluwarsa. Kirim ulang permintaan.')
+        path.unlink()
+    return run(action, payload, privileged=True)
 
 
 def run_task(c):

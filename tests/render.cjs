@@ -33,16 +33,17 @@ setTimeout(async()=>{
     assert.equal(q('.assistant td').textContent,'1');
     assert.equal(q('#packages button').textContent,'satu');
     let starts=0;
-    fs.exec=async(_, [action])=>{
-        if(action==='start') starts++;
-        const value=action==='route'?{mode:'shell',command:'free'}:action==='plan'?{name:'free'}:job;
+    fs.exec=async(_, [action,body])=>{
+        const payload=JSON.parse(body);
+        if(payload.approval==='token') starts++;
+        const value=action==='route'?{mode:'system'}:payload.approval?job:{approval:'token',name:'restart cron',note:'Sekarang'};
         return {stdout:JSON.stringify(value)};
     };
     const flush=()=>new Promise(resolve=>setImmediate(resolve));
-    q('textarea').value='-s cek RAM';
+    q('textarea').value='restart cron';
     q('.go').click();
     await flush();
-    assert.equal(q('.permission pre').textContent,'free');
+    assert.equal(q('.permission pre').textContent,'restart cron');
     q('#no').click();
     await flush();
     assert.equal(starts,0);
